@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "AutoGroup Tabs",
+  "version": "0.3.0",
+  "description": "Groups similar tabs, purges duplicates, and adds smart tab search in Brave/Chromium.",
+  "omnibox": {
+    "keyword": "ag"
+  },
+  "permissions": ["tabs", "tabGroups", "storage"],
+  "host_permissions": ["https://openrouter.ai/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_page": "options.html",
+  "action": {
+    "default_title": "Organize tabs"
+  }
+}
