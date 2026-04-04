@@ -2,7 +2,7 @@
 
 AutoGroup Tabs is a lightweight Manifest V3 extension for Brave/Chromium that does two things:
 
-- keeps similar tabs together (for example GitHub tabs next to each other),
+- keeps similar tabs **sorted** next to each other by category (for example GitHub tabs together in strip order — **not** Chrome tab groups),
 - purges exact duplicate URLs globally (close new tab, focus existing tab).
 - enforces single-instance tabs for entertainment sites (YouTube, Hotstar, Prime Video).
 - adds smart tab search from the address bar.
@@ -15,19 +15,19 @@ If no exact URL duplicate exists, entertainment single-instance rules apply next
 ## Current behavior
 
 - Auto-sorts non-pinned HTTP/HTTPS tabs by category and domain.
-- Auto-groups categories with 2+ tabs using tab groups.
+- After each organize pass, **removes tab groups** for those tabs so categories do not disappear when you close tabs; manual groups among non-pinned tabs are also cleared on reorganize.
 - Leaves pinned tabs untouched.
 - Exact URL single-instance logic applies to all HTTP/HTTPS tabs (strict URL match).
 - Entertainment single-instance logic currently applies to:
   - `youtube.com` / `youtu.be`
   - `hotstar.com` / `disneyplus.com`
   - `primevideo.com`
-- Default grouping includes:
+- Default sort categories include:
   - `Work` (GitHub/GitLab/Bitbucket/Jira/Atlassian)
   - `Mail`, `Shopping`, `AI`, `Entertainment`
   - `Chat`, `Social`, `Docs`, `News`
-- Optional AI fallback can classify unmatched tabs into fixed categories:
-  - `work`, `mail`, `shopping`, `ai`, `entertainment`, `chat`, `social`, `docs`, `news`, `other`
+- Optional AI fallback can classify unmatched tabs into fixed **sort categories** (same keys as above).
+- If you change AI prompts or domain rules, use **Clear AI Cache** in extension options so old hostname labels are not reused.
 
 ## Smart tab search
 
@@ -52,14 +52,14 @@ If no exact URL duplicate exists, entertainment single-instance rules apply next
 ## Files
 
 - `manifest.json`: MV3 extension manifest.
-- `background.js`: service worker with grouping + single-instance logic.
+- `background.js`: service worker with tab sorting + single-instance logic.
 - `options.html` / `options.js`: extension settings UI for OpenRouter AI fallback.
 
 ## Customize rules
 
 Edit `background.js`:
 
-- `GROUPING_RULES` controls category grouping (title, color, domain matchers).
+- `GROUPING_RULES` controls sort category keys, labels, and domain matchers.
 - `ENTERTAINMENT_RULES` controls single-instance domain enforcement.
 
 ## Optional AI setup (OpenRouter)
@@ -68,7 +68,7 @@ Edit `background.js`:
    - `brave://extensions` -> AutoGroup Tabs -> **Details** -> **Extension options**
 2. Turn on **Enable AI fallback**.
 3. Paste your OpenRouter API key.
-4. Keep default model or set your preferred free model.
+4. Keep default model or choose a slightly larger model on OpenRouter if free-tier classifiers miss retail or specialty shopping sites.
 5. Save.
 
 AI is used only for tabs that do not match existing domain rules.

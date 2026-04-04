@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AutoGroup Tabs",
   "version": "0.3.0",
-  "description": "Groups similar tabs, purges duplicates, and adds smart tab search in Brave/Chromium.",
+  "description": "Sorts similar tabs by category, purges duplicates, and adds smart tab search in Brave/Chromium.",
   "omnibox": {
     "keyword": "ag"
   },

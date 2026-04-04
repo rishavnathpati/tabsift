@@ -15,7 +15,22 @@ const GROUPING_RULES = [
     key: "shopping",
     title: "Shopping",
     color: "orange",
-    matchers: ["amazon.", "flipkart.com", "myntra.com"]
+    matchers: [
+      "amazon.",
+      "flipkart.com",
+      "myntra.com",
+      "ebay.",
+      "etsy.com",
+      "aliexpress.com",
+      "nykaa.com",
+      "ajio.com",
+      "meesho.com",
+      "zepto.",
+      "blinkit.com",
+      "bigbasket.com",
+      "reliancedigital.in",
+      "croma.com"
+    ]
   },
   {
     key: "ai",
@@ -64,8 +79,29 @@ const DEFAULT_AI_SETTINGS = {
   model: "meta-llama/llama-3.1-8b-instruct:free",
   maxCacheEntries: 500
 };
-const GROUPING_RULES_BY_KEY = new Map(GROUPING_RULES.map((rule) => [rule.key, rule]));
 const AI_CATEGORY_KEYS = [...GROUPING_RULES.map((rule) => rule.key), "other"];
+
+const OPENROUTER_SYSTEM_PROMPT = [
+  "You classify browser tabs into exactly one category. Reply with valid JSON only: {\"category\":\"<key>\"} — no markdown, no extra keys.",
+  `Allowed keys: ${AI_CATEGORY_KEYS.join(", ")}.`,
+  "",
+  "Category rubric (pick the most specific match; prefer a real category over other):",
+  "- work: engineering/productivity for jobs (code hosts, issue trackers, internal tools, SaaS dashboards for work).",
+  "- mail: email inboxes and webmail.",
+  "- shopping: browsing or buying products — e‑commerce, carts, checkout, marketplaces, brand stores, specialty retail (bikes, parts, gear), product listing/detail pages. Not news blogs unless it is clearly a store.",
+  "- ai: LLM/chat assistant products (ChatGPT-class).",
+  "- entertainment: streaming/video for leisure.",
+  "- chat: team chat (Slack-class), Discord.",
+  "- social: social networks, forums used socially.",
+  "- docs: documents, wikis, note tools, cloud file browsing when focused on docs.",
+  "- news: journalism, aggregators, topical articles.",
+  "- other: only when nothing else fits.",
+  "",
+  "Examples (JSON only):",
+  "{\"category\":\"shopping\"} for title about a bicycle for sale on a retailer site.",
+  "{\"category\":\"docs\"} for a Google Doc or Notion page.",
+  "{\"category\":\"work\"} for a GitHub repository page."
+].join("\n");
 const MAX_OMNIBOX_RESULTS = 8;
 const RUNTIME_STATE = {
   initialized: false,
@@ -407,10 +443,11 @@ async function reorganizeWindow(windowId) {
   const normalTabs = tabs.filter(isNormalTab);
 
   if (normalTabs.length <= 1) {
+    await ungroupAllManagedTabs(windowId);
     return;
   }
 
-  const { buckets, categoryByTabId } = await buildBuckets(normalTabs);
+  const { buckets } = await buildBuckets(normalTabs);
 
   const targetOrder = [];
 
@@ -440,12 +477,11 @@ async function reorganizeWindow(windowId) {
     }
   }
 
-  await applyTabGroups(windowId, categoryByTabId);
+  await ungroupAllManagedTabs(windowId);
 }
 
 async function buildBuckets(tabs) {
   const buckets = new Map();
-  const categoryByTabId = new Map();
 
   GROUPING_RULES.forEach((rule) => {
     buckets.set(rule.key, []);
@@ -462,88 +498,25 @@ async function buildBuckets(tabs) {
   categorizedTabs.forEach(({ tab, category }) => {
     const resolvedCategory = buckets.has(category) ? category : "other";
     buckets.get(resolvedCategory).push(tab);
-    if (tab.id !== undefined) {
-      categoryByTabId.set(tab.id, resolvedCategory);
-    }
   });
 
-  return { buckets, categoryByTabId };
+  return { buckets };
 }
 
-async function applyTabGroups(windowId, categoryByTabId = new Map()) {
+async function ungroupAllManagedTabs(windowId) {
   const tabs = await chrome.tabs.query({ windowId });
-  const tabsByCategory = new Map();
-  const groupedTabIdsByCategory = new Map();
-  const groupIdsByCategory = new Map();
-  const categoriesByGroupId = new Map();
+  const groupedIds = tabs
+    .filter(
+      (tab) =>
+        isNormalTab(tab) &&
+        tab.id !== undefined &&
+        tab.groupId !== undefined &&
+        tab.groupId >= 0
+    )
+    .map((tab) => tab.id);
 
-  GROUPING_RULES.forEach((rule) => {
-    tabsByCategory.set(rule.key, []);
-    groupedTabIdsByCategory.set(rule.key, []);
-    groupIdsByCategory.set(rule.key, new Set());
-  });
-
-  tabs.forEach((tab) => {
-    if (!isNormalTab(tab)) {
-      return;
-    }
-
-    if (tab.id === undefined) {
-      return;
-    }
-
-    const category = categoryByTabId.get(tab.id);
-    const rule = GROUPING_RULES_BY_KEY.get(category);
-    if (!rule) {
-      return;
-    }
-
-    tabsByCategory.get(rule.key).push(tab.id);
-    if (tab.groupId !== undefined && tab.groupId >= 0) {
-      groupedTabIdsByCategory.get(rule.key).push(tab.id);
-      groupIdsByCategory.get(rule.key).add(tab.groupId);
-
-      if (!categoriesByGroupId.has(tab.groupId)) {
-        categoriesByGroupId.set(tab.groupId, new Set());
-      }
-      categoriesByGroupId.get(tab.groupId).add(rule.key);
-    }
-  });
-
-  for (const rule of GROUPING_RULES) {
-    const tabIds = tabsByCategory.get(rule.key);
-    const groupedTabIds = groupedTabIdsByCategory.get(rule.key);
-    const groupIds = groupIdsByCategory.get(rule.key);
-
-    if (tabIds.length < 2) {
-      if (groupedTabIds.length > 0) {
-        await chrome.tabs.ungroup(groupedTabIds);
-      }
-      continue;
-    }
-
-    const hasMixedGroup = Array.from(groupIds).some((groupId) => {
-      const categories = categoriesByGroupId.get(groupId);
-      return categories && categories.size > 1;
-    });
-    const hasSingleCleanGroup =
-      groupIds.size === 1 && groupedTabIds.length === tabIds.length && !hasMixedGroup;
-
-    let groupId;
-    if (hasSingleCleanGroup) {
-      groupId = groupIds.values().next().value;
-    } else {
-      if (groupedTabIds.length > 0) {
-        await chrome.tabs.ungroup(groupedTabIds);
-      }
-      groupId = await chrome.tabs.group({ tabIds });
-    }
-
-    await chrome.tabGroups.update(groupId, {
-      title: rule.title,
-      color: rule.color,
-      collapsed: false
-    });
+  if (groupedIds.length > 0) {
+    await chrome.tabs.ungroup(groupedIds);
   }
 }
 
@@ -578,17 +551,25 @@ async function resolveCategoryForTab(tab) {
 }
 
 async function classifyWithOpenRouter(tab, host, settings) {
-  const prompt = [
-    "You are a tab classifier.",
-    `Choose exactly one category from: ${AI_CATEGORY_KEYS.join(", ")}.`,
-    "Return strict JSON only, like: {\"category\":\"work\"}.",
-    "No explanation and no extra keys.",
-    "Classify using title + hostname + URL.",
+  const userContent = [
+    "Classify this tab using title, hostname, and URL.",
+    `Choose exactly one key from: ${AI_CATEGORY_KEYS.join(", ")}.`,
+    "If the user is shopping or viewing product/store pages (including specialty shops like bikes, parts, outdoor gear), use shopping.",
     `Title: ${tab.title || ""}`,
     `Hostname: ${host}`,
     `URL: ${tab.url || ""}`
   ].join("\n");
 
+  const category = await callOpenRouterClassification(settings, userContent);
+  if (category) {
+    return category;
+  }
+
+  const retryContent = `${userContent}\n\nReply again with only JSON: {\"category\":\"<one_allowed_key>\"}. The category string must be one of: ${AI_CATEGORY_KEYS.join(", ")}.`;
+  return callOpenRouterClassification(settings, retryContent);
+}
+
+async function callOpenRouterClassification(settings, userContent) {
   try {
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
@@ -599,14 +580,10 @@ async function classifyWithOpenRouter(tab, host, settings) {
       body: JSON.stringify({
         model: settings.model,
         temperature: 0,
-        max_tokens: 30,
+        max_tokens: 40,
         messages: [
-          {
-            role: "system",
-            content:
-              "Classify tabs into one allowed category. Always reply with valid JSON: {\"category\":\"<category>\"}."
-          },
-          { role: "user", content: prompt }
+          { role: "system", content: OPENROUTER_SYSTEM_PROMPT },
+          { role: "user", content: userContent }
         ]
       })
     });
