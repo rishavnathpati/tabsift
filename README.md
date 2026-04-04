@@ -4,7 +4,7 @@ AutoGroup Tabs is a lightweight Manifest V3 extension for Brave/Chromium that do
 
 - keeps similar tabs **sorted** next to each other by category (for example GitHub tabs together in strip order — **not** Chrome tab groups),
 - purges exact duplicate URLs globally (close new tab, focus existing tab).
-- enforces single-instance tabs for entertainment sites (YouTube, Hotstar, Prime Video).
+- enforces single-instance tabs for entertainment sites (YouTube, Hotstar, Prime Video): the **existing** tab is **navigated** to the new URL so you keep one tab but see the link you opened.
 - adds smart tab search from the address bar.
 
 It also supports an optional AI fallback classifier (OpenRouter) for domains that are not covered by hardcoded matchers.
@@ -23,11 +23,12 @@ If no exact URL duplicate exists, entertainment single-instance rules apply next
   - `hotstar.com` / `disneyplus.com`
   - `primevideo.com`
 - Default sort categories include:
-  - `Work` (GitHub/GitLab/Bitbucket/Jira/Atlassian)
-  - `Mail`, `Shopping`, `AI`, `Entertainment`
+  - `Work` (GitHub/GitLab/Bitbucket/Jira/Atlassian, Google Calendar)
+  - `Mail`, `Shopping`, `AI` (incl. DeepSeek and major chat LLMs), `Entertainment`
   - `Chat`, `Social`, `Docs`, `News`
 - Optional AI fallback can classify unmatched tabs into fixed **sort categories** (same keys as above).
-- If you change AI prompts or domain rules, use **Clear AI Cache** in extension options so old hostname labels are not reused.
+- **Built-in domain matchers** run first (fast, deterministic). Common work apps (e.g. Google Calendar) and AI chats (e.g. DeepSeek) are covered there when listed in `GROUPING_RULES`.
+- **Clear AI Cache** in extension options is mainly for hostnames that were previously classified wrong by the LLM—new or updated matchers apply immediately without clearing cache.
 
 ## Smart tab search
 
@@ -45,9 +46,8 @@ If no exact URL duplicate exists, entertainment single-instance rules apply next
 
 ## Open settings quickly
 
-- Click the AutoGroup extension icon in the toolbar.
-- It now opens the options UI directly in its own popup-style window.
-- If the settings page is already open, clicking the icon focuses that existing window/tab.
+- Click the AutoGroup extension icon in the toolbar: settings open in the **small browser popup** anchored to the icon.
+- From `brave://extensions` → **Details** → **Extension options**, the same page opens in a **full tab** (standard Chromium behavior).
 
 ## Files
 
@@ -69,7 +69,8 @@ Edit `background.js`:
 2. Turn on **Enable AI fallback**.
 3. Paste your OpenRouter API key.
 4. Keep default model or choose a slightly larger model on OpenRouter if free-tier classifiers miss retail or specialty shopping sites.
-5. Save.
+5. Use **Test OpenRouter** in settings (toolbar popup or extension options) to confirm the API key and model return a reply without saving first.
+6. Save.
 
 AI is used only for tabs that do not match existing domain rules.
 
@@ -82,3 +83,4 @@ After edits:
 
 - Domain rules still run first for speed and determinism.
 - AI results are cached by hostname to reduce API calls.
+- If OpenRouter returns **404 / No endpoints found**, the **model id** is wrong or retired. Copy the id from that model’s page on [openrouter.ai/models](https://openrouter.ai/models) (for example `qwen/qwen3.6-plus:free`, not `qwen/qwen3.6-plus-preview:free`).

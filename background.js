@@ -3,7 +3,7 @@ const GROUPING_RULES = [
     key: "work",
     title: "Work",
     color: "blue",
-    matchers: ["github.com", "gitlab.com", "bitbucket.org", "atlassian.net", "atlassian.com", "jira."]
+    matchers: ["github.com", "gitlab.com", "bitbucket.org", "atlassian.net", "atlassian.com", "jira.", "calendar.google.com"]
   },
   {
     key: "mail",
@@ -45,7 +45,8 @@ const GROUPING_RULES = [
       "anthropic.com",
       "gemini.google.com",
       "aistudio.google.com",
-      "copilot.microsoft.com"
+      "copilot.microsoft.com",
+      "deepseek.com"
     ]
   },
   {
@@ -86,10 +87,10 @@ const OPENROUTER_SYSTEM_PROMPT = [
   `Allowed keys: ${AI_CATEGORY_KEYS.join(", ")}.`,
   "",
   "Category rubric (pick the most specific match; prefer a real category over other):",
-  "- work: engineering/productivity for jobs (code hosts, issue trackers, internal tools, SaaS dashboards for work).",
+  "- work: engineering/productivity for jobs (code hosts, issue trackers, internal tools, SaaS dashboards, work calendars and scheduling e.g. Google Calendar).",
   "- mail: email inboxes and webmail.",
   "- shopping: browsing or buying products — e‑commerce, carts, checkout, marketplaces, brand stores, specialty retail (bikes, parts, gear), product listing/detail pages. Not news blogs unless it is clearly a store.",
-  "- ai: LLM/chat assistant products (ChatGPT-class).",
+  "- ai: LLM/chat assistant products (ChatGPT-class, DeepSeek, Claude, Gemini, etc.).",
   "- entertainment: streaming/video for leisure.",
   "- chat: team chat (Slack-class), Discord.",
   "- social: social networks, forums used socially.",
@@ -170,12 +171,6 @@ chrome.omnibox.setDefaultSuggestion({
   description: "AutoGroup: search tabs by title, host, or URL"
 });
 
-chrome.action.onClicked.addListener(() => {
-  openSettingsWindow().catch(() => {
-    // Ignore transient failures.
-  });
-});
-
 function processTabLifecycle(tab) {
   handleDuplicatePolicies(tab)
     .then((didCloseNewTab) => {
@@ -186,26 +181,6 @@ function processTabLifecycle(tab) {
     .catch(() => {
       scheduleReorganizeWindow(tab.windowId);
     });
-}
-
-async function openSettingsWindow() {
-  const optionsUrl = chrome.runtime.getURL("options.html");
-  const [existingTab] = await chrome.tabs.query({ url: optionsUrl });
-
-  if (existingTab?.id !== undefined) {
-    await chrome.tabs.update(existingTab.id, { active: true });
-    if (typeof existingTab.windowId === "number") {
-      await chrome.windows.update(existingTab.windowId, { focused: true });
-    }
-    return;
-  }
-
-  await chrome.windows.create({
-    url: optionsUrl,
-    type: "popup",
-    width: 900,
-    height: 760
-  });
 }
 
 async function handleDuplicatePolicies(tab) {
@@ -270,9 +245,25 @@ async function handleEntertainmentSingleInstance(tab) {
     return false;
   }
 
-  await closeTabAndFocusExisting(tab.id, existing.id, existing.windowId);
+  await handoffEntertainmentTabToExisting(tab, existing);
 
   return true;
+}
+
+async function handoffEntertainmentTabToExisting(newTab, existingTab) {
+  if (!newTab.url || newTab.id === undefined || existingTab.id === undefined) {
+    return;
+  }
+
+  const targetUrl = newTab.url;
+  const existingId = existingTab.id;
+  const existingWindowId = existingTab.windowId;
+
+  await chrome.tabs.remove(newTab.id);
+  await chrome.tabs.update(existingId, { url: targetUrl, active: true });
+  if (typeof existingWindowId === "number") {
+    await chrome.windows.update(existingWindowId, { focused: true });
+  }
 }
 
 async function closeTabAndFocusExisting(newTabId, existingTabId, existingWindowId) {
