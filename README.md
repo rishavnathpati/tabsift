@@ -54,14 +54,25 @@ If no exact URL duplicate exists, entertainment single-instance rules apply next
 - `manifest.json`: MV3 extension manifest.
 - `background.js`: service worker (ES module) with tab sorting + single-instance logic.
 - `options.html` / `options.js`: extension settings UI for OpenRouter AI fallback.
-- `shared.js`: constants and helpers shared by the service worker and the settings page (storage keys, settings normalization, chat-completions request).
+- `shared.js`: constants and helpers shared by the service worker and the settings page (storage keys, default grouping rules, settings/rules normalization, chat-completions request).
 
 ## Customize rules
 
-Edit `background.js`:
+Sort categories are editable from the extension settings (toolbar popup or
+**Extension options**) under **Grouping Rules** — no code edit needed:
 
-- `GROUPING_RULES` controls sort category keys, labels, and domain matchers.
-- `ENTERTAINMENT_RULES` controls single-instance domain enforcement.
+- Add, remove, rename, and reorder categories. Top-to-bottom order is the sort order.
+- Each category lists hostname matchers (comma- or newline-separated). A trailing
+  dot like `amazon.` matches every domain ending; a plain host like `github.com`
+  also matches its subdomains.
+- **Reset to defaults** restores the built-in category set.
+
+Rules are stored per browser (`chrome.storage.local`) and applied to open windows
+immediately on save. The default set ships in `shared.js` (`DEFAULT_GROUPING_RULES`)
+and is also what unmatched-but-AI-classified tabs are bucketed into.
+
+Single-instance entertainment enforcement is still configured in code via
+`ENTERTAINMENT_RULES` in `background.js`.
 
 ## Optional AI setup (OpenRouter)
 

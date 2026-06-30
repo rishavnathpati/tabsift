@@ -184,6 +184,58 @@
         color: #b42318;
       }
 
+      .rule {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 10px;
+        margin-bottom: 10px;
+        background: #fbfcfe;
+      }
+
+      .rule-head {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin-bottom: 8px;
+      }
+
+      .rule-key {
+        flex: 1;
+        font-weight: 600;
+      }
+
+      .rule-controls {
+        display: flex;
+        gap: 4px;
+      }
+
+      .rule-controls button {
+        padding: 6px 10px;
+        line-height: 1;
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .rule-controls button.rule-remove {
+        background: #fdecea;
+        color: #b42318;
+      }
+
+      .rule-controls button:disabled {
+        opacity: 0.4;
+      }
+
+      .rule textarea {
+        width: 100%;
+        padding: 8px 10px;
+        border: 1px solid #c8d2e2;
+        border-radius: 8px;
+        font: inherit;
+        font-size: 13px;
+        color: var(--text);
+        resize: vertical;
+      }
+
       @media (min-width: 640px) {
         body {
           font-size: 16px;
@@ -236,6 +288,24 @@
           <div class="actions">
             <button id="sortNowBtn" type="button">Sort All Tabs Now</button>
           </div>
+        </div>
+
+        <!-- Grouping rules -->
+        <div class="section">
+          <p class="section-label">Grouping Rules</p>
+          <p class="field-hint" style="margin-top: 0">
+            Tabs are sorted top-to-bottom in this order. List hostnames separated by
+            commas or new lines. A trailing dot like <code>amazon.</code> matches every
+            domain ending (amazon.com, amazon.co.uk); a plain host like
+            <code>github.com</code> also matches its subdomains.
+          </p>
+          <div id="rulesList"></div>
+          <div class="actions">
+            <button id="addRuleBtn" class="secondary" type="button">+ Add category</button>
+            <button id="saveRulesBtn" type="button">Save rules</button>
+            <button id="resetRulesBtn" class="secondary" type="button">Reset to defaults</button>
+          </div>
+          <div class="status" id="rulesStatus"></div>
         </div>
 
         <!-- AI settings -->

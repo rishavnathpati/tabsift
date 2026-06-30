@@ -4,8 +4,66 @@
 
 export const STORAGE_KEYS = {
   aiSettings: "aiSettings",
-  classificationCache: "classificationCache"
+  classificationCache: "classificationCache",
+  groupingRules: "groupingRules"
 };
+
+// Canonical default sort categories. Order is the on-screen sort order. A
+// trailing-dot matcher (e.g. "amazon.") matches every TLD/subdomain; a plain
+// host matches that host and its subdomains. Used as the seed and the
+// "Reset to defaults" target; the live rules live in storage.
+export const DEFAULT_GROUPING_RULES = [
+  { key: "work", matchers: ["github.com", "gitlab.com", "bitbucket.org", "atlassian.net", "atlassian.com", "jira.", "calendar.google.com"] },
+  { key: "mail", matchers: ["mail.google.com", "outlook.live.com", "outlook.office.com"] },
+  { key: "shopping", matchers: ["amazon.", "flipkart.com", "myntra.com", "ebay.", "etsy.com", "aliexpress.com", "nykaa.com", "ajio.com", "meesho.com", "zepto.", "blinkit.com", "bigbasket.com", "reliancedigital.in", "croma.com"] },
+  { key: "ai", matchers: ["chatgpt.com", "openai.com", "perplexity.ai", "claude.ai", "anthropic.com", "gemini.google.com", "aistudio.google.com", "copilot.microsoft.com", "deepseek.com"] },
+  { key: "entertainment", matchers: ["youtube.com", "youtu.be", "hotstar.com", "disneyplus.com", "primevideo.com", "netflix.com"] },
+  { key: "chat", matchers: ["slack.com", "discord.com"] },
+  { key: "social", matchers: ["x.com", "twitter.com", "linkedin.com", "reddit.com"] },
+  { key: "docs", matchers: ["notion.so", "docs.google.com", "drive.google.com"] },
+  { key: "news", matchers: ["news.ycombinator.com", "medium.com"] }
+];
+
+function cloneGroupingRules(rules) {
+  return rules.map((rule) => ({ key: rule.key, matchers: [...rule.matchers] }));
+}
+
+// Validate stored/edited rules into a clean array of { key, matchers[] }.
+// Keys are lowercased and de-duplicated; "other" is reserved (it's the
+// catch-all bucket, not an editable category); rules with no usable matcher
+// are dropped. Falls back to the defaults if nothing valid remains.
+export function normalizeGroupingRules(raw) {
+  if (!Array.isArray(raw)) {
+    return cloneGroupingRules(DEFAULT_GROUPING_RULES);
+  }
+
+  const seenKeys = new Set();
+  const rules = [];
+
+  for (const item of raw) {
+    const key = typeof item?.key === "string" ? item.key.trim().toLowerCase() : "";
+    if (!key || key === "other" || seenKeys.has(key)) {
+      continue;
+    }
+
+    const matchersInput = Array.isArray(item?.matchers) ? item.matchers : [];
+    const matchers = [
+      ...new Set(
+        matchersInput
+          .map((m) => (typeof m === "string" ? m.trim().toLowerCase() : ""))
+          .filter(Boolean)
+      )
+    ];
+    if (matchers.length === 0) {
+      continue;
+    }
+
+    seenKeys.add(key);
+    rules.push({ key, matchers });
+  }
+
+  return rules.length > 0 ? rules : cloneGroupingRules(DEFAULT_GROUPING_RULES);
+}
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 

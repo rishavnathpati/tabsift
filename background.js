@@ -1,62 +1,16 @@
 import {
   STORAGE_KEYS,
   DEFAULT_AI_SETTINGS,
+  DEFAULT_GROUPING_RULES,
   normalizeAISettings,
+  normalizeGroupingRules,
   requestChatCompletion,
   readMessageContent
 } from "./shared.js";
 
-const GROUPING_RULES = [
-  {
-    key: "work",
-    matchers: ["github.com", "gitlab.com", "bitbucket.org", "atlassian.net", "atlassian.com", "jira.", "calendar.google.com"]
-  },
-  {
-    key: "mail",
-    matchers: ["mail.google.com", "outlook.live.com", "outlook.office.com"]
-  },
-  {
-    key: "shopping",
-    matchers: [
-      "amazon.",
-      "flipkart.com",
-      "myntra.com",
-      "ebay.",
-      "etsy.com",
-      "aliexpress.com",
-      "nykaa.com",
-      "ajio.com",
-      "meesho.com",
-      "zepto.",
-      "blinkit.com",
-      "bigbasket.com",
-      "reliancedigital.in",
-      "croma.com"
-    ]
-  },
-  {
-    key: "ai",
-    matchers: [
-      "chatgpt.com",
-      "openai.com",
-      "perplexity.ai",
-      "claude.ai",
-      "anthropic.com",
-      "gemini.google.com",
-      "aistudio.google.com",
-      "copilot.microsoft.com",
-      "deepseek.com"
-    ]
-  },
-  {
-    key: "entertainment",
-    matchers: ["youtube.com", "youtu.be", "hotstar.com", "disneyplus.com", "primevideo.com", "netflix.com"]
-  },
-  { key: "chat", matchers: ["slack.com", "discord.com"] },
-  { key: "social", matchers: ["x.com", "twitter.com", "linkedin.com", "reddit.com"] },
-  { key: "docs", matchers: ["notion.so", "docs.google.com", "drive.google.com"] },
-  { key: "news", matchers: ["news.ycombinator.com", "medium.com"] }
-];
+// Live sort rules. Seeded with the defaults, then replaced by the user's
+// stored rules once runtime state loads (and on every storage change).
+let groupingRules = normalizeGroupingRules(DEFAULT_GROUPING_RULES);
 
 const ENTERTAINMENT_RULES = [
   { key: "youtube", matchers: ["youtube.com", "youtu.be"] },
@@ -74,33 +28,56 @@ const WINDOW_REORGANIZE_LOCKS = new Map();
 const AI_CLASSIFY_CONCURRENCY = 4;
 // Cached host→category classifications expire after this long and get re-asked.
 const CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
-const AI_CATEGORY_KEYS = [...GROUPING_RULES.map((rule) => rule.key), "other"];
-// Pre-compiled once at load time; avoids building RegExp objects on every classification call.
-const AI_CATEGORY_REGEXES = AI_CATEGORY_KEYS.map(
-  (key) => ({ key, regex: new RegExp(`\\b${escapeRegExp(key)}\\b`, "i") })
-);
+// Built-in rubric lines for the well-known categories. Custom categories the
+// user adds get a generic description so the AI prompt always covers every key.
+const CATEGORY_RUBRIC = {
+  work: "engineering/productivity for jobs (code hosts, issue trackers, internal tools, SaaS dashboards, work calendars and scheduling e.g. Google Calendar).",
+  mail: "email inboxes and webmail.",
+  shopping: "browsing or buying products — e‑commerce, carts, checkout, marketplaces, brand stores, specialty retail (bikes, parts, gear), product listing/detail pages. Not news blogs unless it is clearly a store.",
+  ai: "LLM/chat assistant products (ChatGPT-class, DeepSeek, Claude, Gemini, etc.).",
+  entertainment: "streaming/video for leisure.",
+  chat: "team chat (Slack-class), Discord.",
+  social: "social networks, forums used socially.",
+  docs: "documents, wikis, note tools, cloud file browsing when focused on docs.",
+  news: "journalism, aggregators, topical articles."
+};
 
-const OPENROUTER_SYSTEM_PROMPT = [
-  "You classify browser tabs into exactly one category. Reply with valid JSON only: {\"category\":\"<key>\"} — no markdown, no extra keys.",
-  `Allowed keys: ${AI_CATEGORY_KEYS.join(", ")}.`,
-  "",
-  "Category rubric (pick the most specific match; prefer a real category over other):",
-  "- work: engineering/productivity for jobs (code hosts, issue trackers, internal tools, SaaS dashboards, work calendars and scheduling e.g. Google Calendar).",
-  "- mail: email inboxes and webmail.",
-  "- shopping: browsing or buying products — e‑commerce, carts, checkout, marketplaces, brand stores, specialty retail (bikes, parts, gear), product listing/detail pages. Not news blogs unless it is clearly a store.",
-  "- ai: LLM/chat assistant products (ChatGPT-class, DeepSeek, Claude, Gemini, etc.).",
-  "- entertainment: streaming/video for leisure.",
-  "- chat: team chat (Slack-class), Discord.",
-  "- social: social networks, forums used socially.",
-  "- docs: documents, wikis, note tools, cloud file browsing when focused on docs.",
-  "- news: journalism, aggregators, topical articles.",
-  "- other: only when nothing else fits.",
-  "",
-  "Examples (JSON only):",
-  "{\"category\":\"shopping\"} for title about a bicycle for sale on a retailer site.",
-  "{\"category\":\"docs\"} for a Google Doc or Notion page.",
-  "{\"category\":\"work\"} for a GitHub repository page."
-].join("\n");
+// Derived from groupingRules; recomputed by rebuildDerivedFromRules() whenever
+// the rules change so AI classification always matches the live categories.
+let aiCategoryKeys = [];
+let aiCategoryRegexes = [];
+let openRouterSystemPrompt = "";
+
+function buildSystemPrompt(keys) {
+  const rubricLines = keys.map((key) => {
+    if (key === "other") {
+      return "- other: only when nothing else fits.";
+    }
+    const description = CATEGORY_RUBRIC[key] || `tabs that best fit the "${key}" category.`;
+    return `- ${key}: ${description}`;
+  });
+
+  return [
+    "You classify browser tabs into exactly one category. Reply with valid JSON only: {\"category\":\"<key>\"} — no markdown, no extra keys.",
+    `Allowed keys: ${keys.join(", ")}.`,
+    "",
+    "Category rubric (pick the most specific match; prefer a real category over other):",
+    ...rubricLines,
+    "",
+    "Reply with JSON only, e.g. {\"category\":\"docs\"}."
+  ].join("\n");
+}
+
+function rebuildDerivedFromRules() {
+  aiCategoryKeys = [...groupingRules.map((rule) => rule.key), "other"];
+  aiCategoryRegexes = aiCategoryKeys.map(
+    (key) => ({ key, regex: new RegExp(`\\b${escapeRegExp(key)}\\b`, "i") })
+  );
+  openRouterSystemPrompt = buildSystemPrompt(aiCategoryKeys);
+}
+
+rebuildDerivedFromRules();
+
 const MAX_OMNIBOX_RESULTS = 8;
 const RUNTIME_STATE = {
   initialized: false,
@@ -134,6 +111,13 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 
   if (changes[STORAGE_KEYS.classificationCache]) {
     RUNTIME_STATE.classificationCache = deserializeCache(changes[STORAGE_KEYS.classificationCache].newValue || {});
+  }
+
+  if (changes[STORAGE_KEYS.groupingRules]) {
+    groupingRules = normalizeGroupingRules(changes[STORAGE_KEYS.groupingRules].newValue);
+    rebuildDerivedFromRules();
+    // Apply edited rules to already-open windows right away.
+    scheduleReorganizeAllWindows();
   }
 });
 
@@ -211,6 +195,8 @@ async function positionNewTab(tab) {
   const host = extractHost(tab.url);
   if (!host) return;
 
+  await ensureRuntimeStateLoaded(); // custom rules may change the target slot
+
   const rule = findGroupingRuleForHost(host);
   if (!rule) return; // "other" category — full reorganize will place it at the end
 
@@ -235,7 +221,7 @@ async function positionNewTab(tab) {
 
   // Sum the slots occupied by every category up to and including this one.
   let targetIndex = pinnedCount;
-  for (const r of GROUPING_RULES) {
+  for (const r of groupingRules) {
     targetIndex += categoryCounts.get(r.key) || 0;
     if (r.key === category) break;
   }
@@ -411,6 +397,7 @@ async function reorganizeWindow(windowId) {
 }
 
 async function reorganizeWindowOnce(windowId) {
+  await ensureRuntimeStateLoaded(); // make sure custom rules are in effect
   const tabs = await chrome.tabs.query({ windowId });
   const normalTabs = tabs.filter(isNormalTab);
 
@@ -423,7 +410,7 @@ async function reorganizeWindowOnce(windowId) {
 
   const targetOrder = [];
 
-  GROUPING_RULES.forEach((rule) => {
+  groupingRules.forEach((rule) => {
     const bucket = buckets.get(rule.key) || [];
     bucket.sort(compareTabs);
     targetOrder.push(...bucket);
@@ -456,7 +443,7 @@ async function reorganizeWindowOnce(windowId) {
 async function buildBuckets(tabs) {
   const buckets = new Map();
 
-  GROUPING_RULES.forEach((rule) => {
+  groupingRules.forEach((rule) => {
     buckets.set(rule.key, []);
   });
   buckets.set("other", []);
@@ -659,7 +646,7 @@ async function resolveCategoryForTab(tab) {
 async function classifyWithOpenRouter(tab, host, settings) {
   const userContent = [
     "Classify this tab using title, hostname, and URL.",
-    `Choose exactly one key from: ${AI_CATEGORY_KEYS.join(", ")}.`,
+    `Choose exactly one key from: ${aiCategoryKeys.join(", ")}.`,
     "If the user is shopping or viewing product/store pages (including specialty shops like bikes, parts, outdoor gear), use shopping.",
     `Title: ${tab.title || ""}`,
     `Hostname: ${host}`,
@@ -671,14 +658,14 @@ async function classifyWithOpenRouter(tab, host, settings) {
     return category;
   }
 
-  const retryContent = `${userContent}\n\nReply again with only JSON: {\"category\":\"<one_allowed_key>\"}. The category string must be one of: ${AI_CATEGORY_KEYS.join(", ")}.`;
+  const retryContent = `${userContent}\n\nReply again with only JSON: {\"category\":\"<one_allowed_key>\"}. The category string must be one of: ${aiCategoryKeys.join(", ")}.`;
   return callOpenRouterClassification(settings, retryContent);
 }
 
 async function callOpenRouterClassification(settings, userContent) {
   try {
     const response = await requestChatCompletion(settings, [
-      { role: "system", content: OPENROUTER_SYSTEM_PROMPT },
+      { role: "system", content: openRouterSystemPrompt },
       { role: "user", content: userContent }
     ]);
 
@@ -711,7 +698,7 @@ function extractCategory(content) {
   }
 
   const lower = normalized.toLowerCase();
-  const matched = AI_CATEGORY_REGEXES.find(({ regex }) => regex.test(lower));
+  const matched = aiCategoryRegexes.find(({ regex }) => regex.test(lower));
   return matched ? matched.key : null;
 }
 
@@ -784,9 +771,17 @@ async function ensureRuntimeStateLoaded() {
   // Use a single shared promise so concurrent callers don't issue redundant storage reads.
   if (!_runtimeStateLoadPromise) {
     _runtimeStateLoadPromise = (async () => {
-      const stored = await chrome.storage.local.get([STORAGE_KEYS.aiSettings, STORAGE_KEYS.classificationCache]);
+      const stored = await chrome.storage.local.get([
+        STORAGE_KEYS.aiSettings,
+        STORAGE_KEYS.classificationCache,
+        STORAGE_KEYS.groupingRules
+      ]);
       RUNTIME_STATE.settings = normalizeAISettings(stored[STORAGE_KEYS.aiSettings] || {});
       RUNTIME_STATE.classificationCache = deserializeCache(stored[STORAGE_KEYS.classificationCache] || {});
+      if (stored[STORAGE_KEYS.groupingRules] !== undefined) {
+        groupingRules = normalizeGroupingRules(stored[STORAGE_KEYS.groupingRules]);
+        rebuildDerivedFromRules();
+      }
       RUNTIME_STATE.initialized = true;
     })();
   }
@@ -864,7 +859,7 @@ function normalizeCategoryKey(category) {
   }
 
   const normalized = category.trim().toLowerCase();
-  return AI_CATEGORY_KEYS.includes(normalized) ? normalized : null;
+  return aiCategoryKeys.includes(normalized) ? normalized : null;
 }
 
 function escapeRegExp(value) {
@@ -882,7 +877,7 @@ function getEntertainmentCategory(url) {
 }
 
 function findGroupingRuleForHost(host) {
-  return GROUPING_RULES.find((rule) => matchesAny(host, rule.matchers));
+  return groupingRules.find((rule) => matchesAny(host, rule.matchers));
 }
 
 function canonicalizeUrl(url) {

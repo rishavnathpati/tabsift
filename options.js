@@ -1,6 +1,8 @@
 import {
   STORAGE_KEYS,
+  DEFAULT_GROUPING_RULES,
   normalizeAISettings,
+  normalizeGroupingRules,
   requestChatCompletion,
   readMessageContent
 } from "./shared.js";
@@ -32,7 +34,12 @@ const ui = {
   saveBtn: document.getElementById("saveBtn"),
   testBtn: document.getElementById("testBtn"),
   clearCacheBtn: document.getElementById("clearCacheBtn"),
-  status: document.getElementById("status")
+  status: document.getElementById("status"),
+  rulesList: document.getElementById("rulesList"),
+  addRuleBtn: document.getElementById("addRuleBtn"),
+  saveRulesBtn: document.getElementById("saveRulesBtn"),
+  resetRulesBtn: document.getElementById("resetRulesBtn"),
+  rulesStatus: document.getElementById("rulesStatus")
 };
 
 init().catch((err) => {
@@ -59,11 +66,17 @@ async function init() {
 
   updateProviderUI();
 
+  const storedRules = await chrome.storage.local.get([STORAGE_KEYS.groupingRules]);
+  renderRules(normalizeGroupingRules(storedRules[STORAGE_KEYS.groupingRules]));
+
   ui.provider.addEventListener("change", updateProviderUI);
   ui.sortNowBtn.addEventListener("click", sortAllTabs);
   ui.saveBtn.addEventListener("click", saveSettings);
   ui.testBtn.addEventListener("click", testConnection);
   ui.clearCacheBtn.addEventListener("click", clearCache);
+  ui.addRuleBtn.addEventListener("click", addRule);
+  ui.saveRulesBtn.addEventListener("click", saveRules);
+  ui.resetRulesBtn.addEventListener("click", resetRules);
 }
 
 function updateProviderUI() {
@@ -175,6 +188,161 @@ async function testConnection() {
   } finally {
     ui.testBtn.disabled = false;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Grouping rules editor
+// ---------------------------------------------------------------------------
+
+function rowMatchersText(row) {
+  if (typeof row.matchersText === "string") {
+    return row.matchersText;
+  }
+  return Array.isArray(row.matchers) ? row.matchers.join(", ") : "";
+}
+
+function renderRules(rows) {
+  ui.rulesList.textContent = "";
+  rows.forEach((row, index) => {
+    ui.rulesList.appendChild(buildRuleRow(row, index, rows.length));
+  });
+}
+
+function buildRuleRow(row, index, total) {
+  const wrap = document.createElement("div");
+  wrap.className = "rule";
+
+  const head = document.createElement("div");
+  head.className = "rule-head";
+
+  const keyInput = document.createElement("input");
+  keyInput.type = "text";
+  keyInput.className = "rule-key";
+  keyInput.placeholder = "category key (e.g. work)";
+  keyInput.value = row.key || "";
+
+  const controls = document.createElement("div");
+  controls.className = "rule-controls";
+  controls.append(
+    makeControl("↑", "Move up", index === 0, () => moveRule(index, -1)),
+    makeControl("↓", "Move down", index === total - 1, () => moveRule(index, 1)),
+    makeControl("✕", "Remove category", false, () => removeRule(index), "rule-remove")
+  );
+
+  head.append(keyInput, controls);
+
+  const matchers = document.createElement("textarea");
+  matchers.className = "rule-matchers";
+  matchers.rows = 2;
+  matchers.placeholder = "github.com, gitlab.com, jira.";
+  matchers.value = rowMatchersText(row);
+
+  wrap.append(head, matchers);
+  return wrap;
+}
+
+function makeControl(label, title, disabled, onClick, extraClass = "") {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = label;
+  btn.title = title;
+  btn.disabled = disabled;
+  if (extraClass) {
+    btn.classList.add(extraClass);
+  }
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+// Read the current editor rows verbatim (unparsed) so in-progress edits survive
+// structural changes like add/remove/reorder.
+function readFormRules() {
+  return Array.from(ui.rulesList.querySelectorAll(".rule")).map((el) => ({
+    key: el.querySelector(".rule-key").value,
+    matchersText: el.querySelector(".rule-matchers").value
+  }));
+}
+
+function addRule() {
+  const rows = readFormRules();
+  rows.push({ key: "", matchersText: "" });
+  renderRules(rows);
+}
+
+function removeRule(index) {
+  const rows = readFormRules();
+  rows.splice(index, 1);
+  renderRules(rows);
+}
+
+function moveRule(index, delta) {
+  const rows = readFormRules();
+  const target = index + delta;
+  if (target < 0 || target >= rows.length) {
+    return;
+  }
+  [rows[index], rows[target]] = [rows[target], rows[index]];
+  renderRules(rows);
+}
+
+function splitMatchers(text) {
+  return text.split(/[\s,]+/).map((m) => m.trim()).filter(Boolean);
+}
+
+// Validate editor rows into storable rules, counting how many incomplete rows
+// were dropped so the user gets honest feedback.
+function cleanRules(rows) {
+  const seenKeys = new Set();
+  const cleaned = [];
+  let skipped = 0;
+
+  for (const row of rows) {
+    const key = row.key.trim().toLowerCase();
+    const matchers = [...new Set(splitMatchers(row.matchersText).map((m) => m.toLowerCase()))];
+
+    if (!key || key === "other" || seenKeys.has(key) || matchers.length === 0) {
+      if (key || matchers.length > 0) {
+        skipped += 1; // had partial content but isn't a valid rule
+      }
+      continue;
+    }
+
+    seenKeys.add(key);
+    cleaned.push({ key, matchers });
+  }
+
+  return { cleaned, skipped };
+}
+
+async function saveRules() {
+  const { cleaned, skipped } = cleanRules(readFormRules());
+
+  if (cleaned.length === 0) {
+    setRulesStatus("Add at least one category with a key and at least one domain.", true);
+    return;
+  }
+
+  await chrome.storage.local.set({ [STORAGE_KEYS.groupingRules]: cleaned });
+  renderRules(cleaned);
+
+  if (skipped > 0) {
+    const noun = skipped === 1 ? "category was" : "categories were";
+    setRulesStatus(`Rules saved. ${skipped} incomplete ${noun} skipped (blank, duplicate, or reserved key, or no domains).`);
+  } else {
+    setRulesStatus("Rules saved and applied.");
+  }
+}
+
+async function resetRules() {
+  const defaults = normalizeGroupingRules(DEFAULT_GROUPING_RULES);
+  await chrome.storage.local.set({ [STORAGE_KEYS.groupingRules]: defaults });
+  renderRules(defaults);
+  setRulesStatus("Reset to default rules.");
+}
+
+function setRulesStatus(message, isError = false) {
+  ui.rulesStatus.textContent = message;
+  ui.rulesStatus.classList.toggle("status--error", isError);
 }
 
 function setStatus(message, isError = false) {
