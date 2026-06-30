@@ -67,6 +67,13 @@ const ENTERTAINMENT_RULES = [
 const DEBOUNCE_MS = 400;
 const CACHE_SAVE_DEBOUNCE_MS = 1000;
 const WINDOW_REORGANIZE_TIMERS = new Map();
+// windowId -> { promise, rerun }: in-flight reorganize, used to serialize passes.
+const WINDOW_REORGANIZE_LOCKS = new Map();
+// Cap concurrent AI classification requests during a single reorganize so a
+// fresh window full of unknown hosts doesn't fire dozens of calls at once.
+const AI_CLASSIFY_CONCURRENCY = 4;
+// Cached host→category classifications expire after this long and get re-asked.
+const CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 const AI_CATEGORY_KEYS = [...GROUPING_RULES.map((rule) => rule.key), "other"];
 // Pre-compiled once at load time; avoids building RegExp objects on every classification call.
 const AI_CATEGORY_REGEXES = AI_CATEGORY_KEYS.map(
@@ -376,7 +383,34 @@ function scheduleReorganizeWindow(windowId) {
   WINDOW_REORGANIZE_TIMERS.set(windowId, timer);
 }
 
+// Serialize reorganizes per window: a scheduled pass, a manual "Sort Now", and
+// the startup sweep can all target the same window. Overlapping passes would
+// race on tab indices, so coalesce concurrent requests — if one is running,
+// flag a single rerun to pick up whatever changed instead of interleaving.
 async function reorganizeWindow(windowId) {
+  const inFlight = WINDOW_REORGANIZE_LOCKS.get(windowId);
+  if (inFlight) {
+    inFlight.rerun = true;
+    return inFlight.promise;
+  }
+
+  const state = { rerun: false };
+  state.promise = (async () => {
+    try {
+      do {
+        state.rerun = false;
+        await reorganizeWindowOnce(windowId);
+      } while (state.rerun);
+    } finally {
+      WINDOW_REORGANIZE_LOCKS.delete(windowId);
+    }
+  })();
+
+  WINDOW_REORGANIZE_LOCKS.set(windowId, state);
+  return state.promise;
+}
+
+async function reorganizeWindowOnce(windowId) {
   const tabs = await chrome.tabs.query({ windowId });
   const normalTabs = tabs.filter(isNormalTab);
 
@@ -427,12 +461,10 @@ async function buildBuckets(tabs) {
   });
   buckets.set("other", []);
 
-  const categorizedTabs = await Promise.all(
-    tabs.map(async (tab) => ({
-      tab,
-      category: await resolveCategoryForTab(tab)
-    }))
-  );
+  const categorizedTabs = await mapWithConcurrency(tabs, AI_CLASSIFY_CONCURRENCY, async (tab) => ({
+    tab,
+    category: await resolveCategoryForTab(tab)
+  }));
 
   categorizedTabs.forEach(({ tab, category }) => {
     const resolvedCategory = buckets.has(category) ? category : "other";
@@ -767,6 +799,7 @@ function deserializeCache(raw) {
     return map;
   }
 
+  const now = Date.now();
   Object.entries(raw).forEach(([host, value]) => {
     if (!host || typeof host !== "string") {
       return;
@@ -777,10 +810,14 @@ function deserializeCache(raw) {
       return;
     }
 
-    map.set(host, {
-      category,
-      updatedAt: typeof value?.updatedAt === "number" ? value.updatedAt : Date.now()
-    });
+    const updatedAt = typeof value?.updatedAt === "number" ? value.updatedAt : now;
+    // Drop stale classifications so a site that changed purpose (or an early
+    // misclassification) gets re-evaluated instead of being cached forever.
+    if (now - updatedAt > CACHE_MAX_AGE_MS) {
+      return;
+    }
+
+    map.set(host, { category, updatedAt });
   });
 
   return map;
@@ -801,6 +838,25 @@ function serializeCache(cacheMap) {
 // ---------------------------------------------------------------------------
 // Pure utilities
 // ---------------------------------------------------------------------------
+
+// Run mapper over items with at most `limit` in flight at once, preserving
+// input order in the result array.
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await mapper(items[index], index);
+    }
+  }
+
+  const poolSize = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(Array.from({ length: poolSize }, worker));
+  return results;
+}
 
 function normalizeCategoryKey(category) {
   if (typeof category !== "string") {

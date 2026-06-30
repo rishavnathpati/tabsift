@@ -38,23 +38,34 @@ export function normalizeAISettings(raw) {
   };
 }
 
+export const REQUEST_TIMEOUT_MS = 12000;
+
 // Single source of truth for the chat-completions call used by both tab
-// classification and the settings "Test Connection" button.
-export function requestChatCompletion(settings, messages) {
-  return fetch(`${settings.apiBaseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${settings.apiKey}`
-    },
-    body: JSON.stringify({
-      model: settings.model,
-      temperature: 0,
-      max_tokens: 40,
-      thinking: { type: "disabled" }, // prevents GLM thinking mode; ignored by other providers
-      messages
-    })
-  });
+// classification and the settings "Test Connection" button. Aborts if the
+// server doesn't respond within timeoutMs so a slow provider can't hang a
+// reorganize pass (buildBuckets awaits every classification).
+export async function requestChatCompletion(settings, messages, { timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(`${settings.apiBaseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${settings.apiKey}`
+      },
+      body: JSON.stringify({
+        model: settings.model,
+        temperature: 0,
+        max_tokens: 40,
+        thinking: { type: "disabled" }, // prevents GLM thinking mode; ignored by other providers
+        messages
+      }),
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // GLM thinking models may return the answer in reasoning_content when thinking

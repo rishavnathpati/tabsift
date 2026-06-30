@@ -168,7 +168,10 @@ async function testConnection() {
       setStatus("Connected, but response had no content. Check the model ID.", true);
     }
   } catch (err) {
-    setStatus(`Request failed: ${err?.message || String(err)}`, true);
+    const message = err?.name === "AbortError"
+      ? "Request timed out — check the endpoint URL and your network."
+      : `Request failed: ${err?.message || String(err)}`;
+    setStatus(message, true);
   } finally {
     ui.testBtn.disabled = false;
   }
