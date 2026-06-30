@@ -59,6 +59,15 @@
         border-top: 1px solid var(--line);
       }
 
+      .section-label {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        margin-bottom: 10px;
+      }
+
       .row {
         display: grid;
         grid-template-columns: 1fr;
@@ -73,12 +82,19 @@
 
       input[type="text"],
       input[type="password"],
-      input[type="number"] {
+      input[type="number"],
+      select {
         width: 100%;
         padding: 10px 12px;
         border: 1px solid #c8d2e2;
         border-radius: 10px;
         font: inherit;
+        color: var(--text);
+        background-color: var(--card);
+      }
+
+      select {
+        cursor: pointer;
       }
 
       input[type="checkbox"] {
@@ -103,7 +119,31 @@
         margin: 6px 0 0;
         font-size: 12px;
         color: var(--muted);
-        line-height: 1.35;
+        line-height: 1.45;
+      }
+
+      .field-hint code {
+        background: var(--accent-soft);
+        color: var(--accent);
+        padding: 1px 5px;
+        border-radius: 4px;
+        font-size: 11px;
+        font-family: "Menlo", "Consolas", monospace;
+      }
+
+      .provider-note {
+        margin-bottom: 12px;
+        padding: 8px 10px;
+        background: var(--accent-soft);
+        border-radius: 8px;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.45;
+      }
+
+      .provider-note code {
+        color: var(--accent);
+        font-family: "Menlo", "Consolas", monospace;
       }
 
       button {
@@ -122,6 +162,11 @@
         color: var(--accent);
       }
 
+      button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
       .actions {
         display: flex;
         flex-wrap: wrap;
@@ -132,6 +177,11 @@
         margin-top: 12px;
         min-height: 20px;
         color: var(--muted);
+        font-size: 13px;
+      }
+
+      .status--error {
+        color: #b42318;
       }
 
       @media (min-width: 640px) {
@@ -160,7 +210,7 @@
         }
 
         .row {
-          grid-template-columns: 220px 1fr;
+          grid-template-columns: 200px 1fr;
           align-items: center;
           gap: 12px;
         }
@@ -178,28 +228,68 @@
   <body>
     <main class="wrap">
       <section class="card">
-        <h1>AutoGroup Tabs Settings</h1>
-        <p>Optional AI fallback classifies uncategorized tabs into the same <strong>sort categories</strong> used for tab order (not Chrome tab groups), via OpenRouter.</p>
+        <h1>AutoGroup Tabs</h1>
+        <p>Sorts tabs by category. Optional AI fallback classifies tabs that don't match domain rules.</p>
 
+        <!-- Quick action -->
         <div class="section">
+          <div class="actions">
+            <button id="sortNowBtn" type="button">Sort All Tabs Now</button>
+          </div>
+        </div>
+
+        <!-- AI settings -->
+        <div class="section">
+          <p class="section-label">AI Fallback</p>
+
           <div class="row">
             <label for="enabled">Enable AI fallback</label>
             <div class="checkbox-row">
               <input id="enabled" type="checkbox" />
-              <span>Use OpenRouter when domain rules do not match.</span>
+              <span>Use AI when domain rules don't match a tab.</span>
             </div>
           </div>
 
           <div class="row">
-            <label for="apiKey">OpenRouter API key</label>
-            <input id="apiKey" type="password" placeholder="sk-or-v1-..." autocomplete="off" />
+            <label for="provider">Provider</label>
+            <select id="provider">
+              <option value="openrouter">OpenRouter</option>
+              <option value="custom">Custom</option>
+            </select>
+          </div>
+
+          <!-- OpenRouter: preset endpoint note -->
+          <div id="section-openrouter">
+            <div class="provider-note">
+              Endpoint preset to <code>https://openrouter.ai/api/v1</code>.
+              Get your key at <code>openrouter.ai/keys</code>.
+            </div>
+          </div>
+
+          <!-- Custom: editable base URL -->
+          <div id="section-custom" style="display: none">
+            <div class="row">
+              <label for="apiBaseUrl">API base URL</label>
+              <div>
+                <input id="apiBaseUrl" type="text" placeholder="https://api.z.ai/api/coding/paas/v4" autocomplete="off" />
+                <p class="field-hint">
+                  Z.AI coding plan: <code>https://api.z.ai/api/coding/paas/v4</code><br />
+                  Z.AI standard: <code>https://api.z.ai/api/paas/v4</code>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="row">
+            <label for="apiKey">API key</label>
+            <input id="apiKey" type="password" placeholder="your provider API key" autocomplete="off" />
           </div>
 
           <div class="row">
             <label for="model">Model</label>
             <div>
-              <input id="model" type="text" placeholder="meta-llama/llama-3.1-8b-instruct:free" />
-              <p class="field-hint">Must match OpenRouter exactly — copy from each model’s page (typo or old id → “No endpoints found”).</p>
+              <input id="model" type="text" />
+              <p class="field-hint" id="model-hint"></p>
             </div>
           </div>
 
@@ -210,7 +300,7 @@
 
           <div class="actions">
             <button id="saveBtn" type="button">Save</button>
-            <button id="testOpenRouterBtn" class="secondary" type="button">Test OpenRouter</button>
+            <button id="testBtn" class="secondary" type="button">Test Connection</button>
             <button id="clearCacheBtn" class="secondary" type="button">Clear AI Cache</button>
           </div>
 
@@ -219,6 +309,6 @@
       </section>
     </main>
 
-    <script src="options.js"></script>
+    <script type="module" src="options.js"></script>
   </body>
 </html>
