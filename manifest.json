@@ -7,9 +7,10 @@
     "keyword": "ag"
   },
   "permissions": ["tabs", "tabGroups", "storage"],
-  "host_permissions": ["https://openrouter.ai/*"],
+  "host_permissions": ["https://*/*"],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
   "options_page": "options.html",
   "action": {

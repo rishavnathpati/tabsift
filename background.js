@@ -1,20 +1,22 @@
+import {
+  STORAGE_KEYS,
+  DEFAULT_AI_SETTINGS,
+  normalizeAISettings,
+  requestChatCompletion,
+  readMessageContent
+} from "./shared.js";
+
 const GROUPING_RULES = [
   {
     key: "work",
-    title: "Work",
-    color: "blue",
     matchers: ["github.com", "gitlab.com", "bitbucket.org", "atlassian.net", "atlassian.com", "jira.", "calendar.google.com"]
   },
   {
     key: "mail",
-    title: "Mail",
-    color: "yellow",
     matchers: ["mail.google.com", "outlook.live.com", "outlook.office.com"]
   },
   {
     key: "shopping",
-    title: "Shopping",
-    color: "orange",
     matchers: [
       "amazon.",
       "flipkart.com",
@@ -34,12 +36,9 @@ const GROUPING_RULES = [
   },
   {
     key: "ai",
-    title: "AI",
-    color: "red",
     matchers: [
       "chatgpt.com",
       "openai.com",
-      "chat.openai.com",
       "perplexity.ai",
       "claude.ai",
       "anthropic.com",
@@ -51,14 +50,12 @@ const GROUPING_RULES = [
   },
   {
     key: "entertainment",
-    title: "Entertainment",
-    color: "grey",
     matchers: ["youtube.com", "youtu.be", "hotstar.com", "disneyplus.com", "primevideo.com", "netflix.com"]
   },
-  { key: "chat", title: "Chat", color: "green", matchers: ["slack.com", "discord.com"] },
-  { key: "social", title: "Social", color: "pink", matchers: ["x.com", "twitter.com", "linkedin.com", "reddit.com"] },
-  { key: "docs", title: "Docs", color: "purple", matchers: ["notion.so", "docs.google.com", "drive.google.com"] },
-  { key: "news", title: "News", color: "cyan", matchers: ["news.ycombinator.com", "medium.com"] }
+  { key: "chat", matchers: ["slack.com", "discord.com"] },
+  { key: "social", matchers: ["x.com", "twitter.com", "linkedin.com", "reddit.com"] },
+  { key: "docs", matchers: ["notion.so", "docs.google.com", "drive.google.com"] },
+  { key: "news", matchers: ["news.ycombinator.com", "medium.com"] }
 ];
 
 const ENTERTAINMENT_RULES = [
@@ -70,17 +67,11 @@ const ENTERTAINMENT_RULES = [
 const DEBOUNCE_MS = 400;
 const CACHE_SAVE_DEBOUNCE_MS = 1000;
 const WINDOW_REORGANIZE_TIMERS = new Map();
-const STORAGE_KEYS = {
-  aiSettings: "aiSettings",
-  classificationCache: "classificationCache"
-};
-const DEFAULT_AI_SETTINGS = {
-  enabled: false,
-  apiKey: "",
-  model: "meta-llama/llama-3.1-8b-instruct:free",
-  maxCacheEntries: 500
-};
 const AI_CATEGORY_KEYS = [...GROUPING_RULES.map((rule) => rule.key), "other"];
+// Pre-compiled once at load time; avoids building RegExp objects on every classification call.
+const AI_CATEGORY_REGEXES = AI_CATEGORY_KEYS.map(
+  (key) => ({ key, regex: new RegExp(`\\b${escapeRegExp(key)}\\b`, "i") })
+);
 
 const OPENROUTER_SYSTEM_PROMPT = [
   "You classify browser tabs into exactly one category. Reply with valid JSON only: {\"category\":\"<key>\"} — no markdown, no extra keys.",
@@ -110,6 +101,12 @@ const RUNTIME_STATE = {
   classificationCache: new Map(),
   cacheSaveTimer: null
 };
+// Sentinel promise that prevents concurrent callers from racing through ensureRuntimeStateLoaded.
+let _runtimeStateLoadPromise = null;
+
+// ---------------------------------------------------------------------------
+// Event listeners
+// ---------------------------------------------------------------------------
 
 chrome.runtime.onInstalled.addListener(() => {
   scheduleReorganizeAllWindows();
@@ -171,16 +168,76 @@ chrome.omnibox.setDefaultSuggestion({
   description: "AutoGroup: search tabs by title, host, or URL"
 });
 
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message.action === "reorganizeAll") {
+    reorganizeAllWindowsNow()
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true; // keep channel open for async response
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Tab lifecycle
+// ---------------------------------------------------------------------------
+
 function processTabLifecycle(tab) {
   handleDuplicatePolicies(tab)
     .then((didCloseNewTab) => {
       if (!didCloseNewTab) {
+        // Immediately snap the tab to its category slot so it never sits at the
+        // "opener + 1" position for the full debounce duration.
+        positionNewTab(tab).catch(() => {});
         scheduleReorganizeWindow(tab.windowId);
       }
     })
     .catch(() => {
       scheduleReorganizeWindow(tab.windowId);
     });
+}
+
+// Immediately move a tab to its category slot using fast domain-rule matching only.
+// Called before the debounced full reorganize so the tab never visibly "jumps" later.
+async function positionNewTab(tab) {
+  if (!tab.id || !isNormalTab(tab)) return;
+
+  const host = extractHost(tab.url);
+  if (!host) return;
+
+  const rule = findGroupingRuleForHost(host);
+  if (!rule) return; // "other" category — full reorganize will place it at the end
+
+  const category = rule.key;
+  const allTabs = await chrome.tabs.query({ windowId: tab.windowId });
+
+  // Single pass: count pinned tabs and bucket every other tab by category
+  // (fast path: domain rules only — no AI lookups here).
+  let pinnedCount = 0;
+  const categoryCounts = new Map();
+  for (const t of allTabs) {
+    if (t.pinned) {
+      pinnedCount += 1;
+      continue;
+    }
+    if (t.id === tab.id || !isNormalTab(t)) continue;
+    const key = findGroupingRuleForHost(extractHost(t.url) || "")?.key;
+    if (key) {
+      categoryCounts.set(key, (categoryCounts.get(key) || 0) + 1);
+    }
+  }
+
+  // Sum the slots occupied by every category up to and including this one.
+  let targetIndex = pinnedCount;
+  for (const r of GROUPING_RULES) {
+    targetIndex += categoryCounts.get(r.key) || 0;
+    if (r.key === category) break;
+  }
+
+  try {
+    await chrome.tabs.move(tab.id, { index: targetIndex });
+  } catch {
+    // Tab closed between query and move.
+  }
 }
 
 async function handleDuplicatePolicies(tab) {
@@ -250,42 +307,53 @@ async function handleEntertainmentSingleInstance(tab) {
   return true;
 }
 
+// Shared helper: focus an existing tab (and optionally navigate it to a new URL).
+async function focusExistingTab(existingTabId, existingWindowId, url = null) {
+  const update = url !== null ? { url, active: true } : { active: true };
+  await chrome.tabs.update(existingTabId, update);
+  if (typeof existingWindowId === "number") {
+    await chrome.windows.update(existingWindowId, { focused: true });
+  }
+}
+
 async function handoffEntertainmentTabToExisting(newTab, existingTab) {
   if (!newTab.url || newTab.id === undefined || existingTab.id === undefined) {
     return;
   }
 
-  const targetUrl = newTab.url;
-  const existingId = existingTab.id;
-  const existingWindowId = existingTab.windowId;
-
   await chrome.tabs.remove(newTab.id);
-  await chrome.tabs.update(existingId, { url: targetUrl, active: true });
-  if (typeof existingWindowId === "number") {
-    await chrome.windows.update(existingWindowId, { focused: true });
-  }
+  await focusExistingTab(existingTab.id, existingTab.windowId, newTab.url);
 }
 
 async function closeTabAndFocusExisting(newTabId, existingTabId, existingWindowId) {
   await chrome.tabs.remove(newTabId);
-  await chrome.tabs.update(existingTabId, { active: true });
-  if (typeof existingWindowId === "number") {
-    await chrome.windows.update(existingWindowId, { focused: true });
-  }
+  await focusExistingTab(existingTabId, existingWindowId);
 }
 
-function scheduleReorganizeAllWindows() {
-  chrome.windows.getAll({}, (windows) => {
-    if (chrome.runtime.lastError || !windows) {
-      return;
-    }
+// ---------------------------------------------------------------------------
+// Window reorganization
+// ---------------------------------------------------------------------------
 
+async function reorganizeAllWindowsNow() {
+  const windows = await chrome.windows.getAll({});
+  await Promise.all(
+    windows
+      .filter((win) => typeof win.id === "number")
+      .map((win) => reorganizeWindow(win.id))
+  );
+}
+
+async function scheduleReorganizeAllWindows() {
+  try {
+    const windows = await chrome.windows.getAll({});
     windows.forEach((win) => {
       if (typeof win.id === "number") {
         scheduleReorganizeWindow(win.id);
       }
     });
-  });
+  } catch {
+    // Extension context may be unavailable during startup.
+  }
 }
 
 function scheduleReorganizeWindow(windowId) {
@@ -308,6 +376,99 @@ function scheduleReorganizeWindow(windowId) {
   WINDOW_REORGANIZE_TIMERS.set(windowId, timer);
 }
 
+async function reorganizeWindow(windowId) {
+  const tabs = await chrome.tabs.query({ windowId });
+  const normalTabs = tabs.filter(isNormalTab);
+
+  if (normalTabs.length <= 1) {
+    await ungroupAllManagedTabs(windowId, tabs);
+    return;
+  }
+
+  const buckets = await buildBuckets(normalTabs);
+
+  const targetOrder = [];
+
+  GROUPING_RULES.forEach((rule) => {
+    const bucket = buckets.get(rule.key) || [];
+    bucket.sort(compareTabs);
+    targetOrder.push(...bucket);
+  });
+
+  const otherBucket = buckets.get("other") || [];
+  otherBucket.sort(compareTabs);
+  targetOrder.push(...otherBucket);
+
+  const pinnedTabs = tabs
+    .filter((tab) => tab.pinned)
+    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+
+  for (let i = 0; i < targetOrder.length; i += 1) {
+    const tab = targetOrder[i];
+    if (tab.id === undefined) {
+      continue;
+    }
+
+    try {
+      await chrome.tabs.move(tab.id, { index: pinnedTabs.length + i });
+    } catch {
+      // Tab was closed between query and move; skip it.
+    }
+  }
+
+  await ungroupAllManagedTabs(windowId, tabs);
+}
+
+async function buildBuckets(tabs) {
+  const buckets = new Map();
+
+  GROUPING_RULES.forEach((rule) => {
+    buckets.set(rule.key, []);
+  });
+  buckets.set("other", []);
+
+  const categorizedTabs = await Promise.all(
+    tabs.map(async (tab) => ({
+      tab,
+      category: await resolveCategoryForTab(tab)
+    }))
+  );
+
+  categorizedTabs.forEach(({ tab, category }) => {
+    const resolvedCategory = buckets.has(category) ? category : "other";
+    buckets.get(resolvedCategory).push(tab);
+  });
+
+  return buckets;
+}
+
+// Pass the already-fetched tabs snapshot to avoid a redundant chrome.tabs.query call.
+async function ungroupAllManagedTabs(windowId, tabs = null) {
+  const allTabs = tabs ?? (await chrome.tabs.query({ windowId }));
+  const groupedIds = allTabs
+    .filter(
+      (tab) =>
+        isNormalTab(tab) &&
+        tab.id !== undefined &&
+        tab.groupId !== undefined &&
+        tab.groupId >= 0
+    )
+    .map((tab) => tab.id);
+
+  if (groupedIds.length > 0) {
+    try {
+      await chrome.tabs.ungroup(groupedIds);
+    } catch {
+      // Batch ungroup failed (likely a stale ID); fall back to per-tab ungroup.
+      await Promise.allSettled(groupedIds.map((id) => chrome.tabs.ungroup([id])));
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Omnibox search
+// ---------------------------------------------------------------------------
+
 async function suggestTabs(inputText) {
   const query = (inputText || "").trim();
   if (!query) {
@@ -322,8 +483,12 @@ async function suggestTabs(inputText) {
   const allTabs = await chrome.tabs.query({});
   const candidates = allTabs
     .filter((tab) => tab.id !== undefined && isSearchableTab(tab))
-    .map((tab) => ({ tab, score: scoreTabForQuery(tab, tokens) }))
-    .filter((item) => item.score > 0)
+    .map((tab) => {
+      // Extract host once per tab; reused in both scoring and the suggestion label.
+      const host = extractHost(tab.url) || "";
+      return { tab, host, score: scoreTabForQuery(tab, host, tokens) };
+    })
+    .filter(({ score }) => score > 0)
     .sort((a, b) => {
       if (b.score !== a.score) {
         return b.score - a.score;
@@ -334,7 +499,7 @@ async function suggestTabs(inputText) {
       return indexA - indexB;
     })
     .slice(0, MAX_OMNIBOX_RESULTS)
-    .map(({ tab }) => toOmniboxSuggestion(tab));
+    .map(({ tab, host }) => toOmniboxSuggestion(tab, host));
 
   return candidates;
 }
@@ -363,16 +528,12 @@ async function activateSuggestedTab(inputText) {
 }
 
 function tokenizeForSearch(value) {
-  return value
-    .toLowerCase()
-    .split(/\s+/)
-    .map((token) => token.trim())
-    .filter(Boolean);
+  // split(/\s+/) already produces trimmed tokens; no need for an extra .trim() pass.
+  return value.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
-function scoreTabForQuery(tab, tokens) {
+function scoreTabForQuery(tab, host, tokens) {
   const title = (tab.title || "").toLowerCase();
-  const host = extractHost(tab.url) || "";
   const url = (tab.url || "").toLowerCase();
 
   let score = 0;
@@ -391,13 +552,12 @@ function scoreTabForQuery(tab, tokens) {
   return score;
 }
 
-function toOmniboxSuggestion(tab) {
-  const tabId = tab.id;
+function toOmniboxSuggestion(tab, host) {
   const title = sanitizeForOmnibox(tab.title || "Untitled");
-  const host = sanitizeForOmnibox(extractHost(tab.url) || "unknown-host");
+  const hostLabel = sanitizeForOmnibox(host || "unknown-host");
   return {
-    content: `tab:${tabId}`,
-    description: `${title} <dim>- ${host}</dim>`
+    content: `tab:${tab.id}`,
+    description: `${title} <dim>- ${hostLabel}</dim>`
   };
 }
 
@@ -418,98 +578,21 @@ function parseOmniboxTabId(value) {
 }
 
 async function focusTabById(tabId) {
-  const tab = await chrome.tabs.get(tabId);
-  if (!tab) {
-    return;
-  }
-
-  await chrome.tabs.update(tab.id, { active: true });
-  if (typeof tab.windowId === "number") {
-    await chrome.windows.update(tab.windowId, { focused: true });
-  }
-}
-
-async function reorganizeWindow(windowId) {
-  const tabs = await chrome.tabs.query({ windowId });
-  const normalTabs = tabs.filter(isNormalTab);
-
-  if (normalTabs.length <= 1) {
-    await ungroupAllManagedTabs(windowId);
-    return;
-  }
-
-  const { buckets } = await buildBuckets(normalTabs);
-
-  const targetOrder = [];
-
-  GROUPING_RULES.forEach((rule) => {
-    const bucket = buckets.get(rule.key) || [];
-    bucket.sort(compareTabs);
-    targetOrder.push(...bucket);
-  });
-
-  const otherBucket = buckets.get("other") || [];
-  otherBucket.sort(compareTabs);
-  targetOrder.push(...otherBucket);
-
-  const pinnedTabs = tabs
-    .filter((tab) => tab.pinned)
-    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-
-  for (let i = 0; i < targetOrder.length; i += 1) {
-    const tab = targetOrder[i];
-    if (tab.id === undefined) {
-      continue;
+  // chrome.tabs.get rejects (not returns null) when the tab no longer exists.
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    await chrome.tabs.update(tab.id, { active: true });
+    if (typeof tab.windowId === "number") {
+      await chrome.windows.update(tab.windowId, { focused: true });
     }
-
-    const expectedIndex = pinnedTabs.length + i;
-    if (tab.index !== expectedIndex) {
-      await chrome.tabs.move(tab.id, { index: expectedIndex });
-    }
-  }
-
-  await ungroupAllManagedTabs(windowId);
-}
-
-async function buildBuckets(tabs) {
-  const buckets = new Map();
-
-  GROUPING_RULES.forEach((rule) => {
-    buckets.set(rule.key, []);
-  });
-  buckets.set("other", []);
-
-  const categorizedTabs = await Promise.all(
-    tabs.map(async (tab) => ({
-      tab,
-      category: await resolveCategoryForTab(tab)
-    }))
-  );
-
-  categorizedTabs.forEach(({ tab, category }) => {
-    const resolvedCategory = buckets.has(category) ? category : "other";
-    buckets.get(resolvedCategory).push(tab);
-  });
-
-  return { buckets };
-}
-
-async function ungroupAllManagedTabs(windowId) {
-  const tabs = await chrome.tabs.query({ windowId });
-  const groupedIds = tabs
-    .filter(
-      (tab) =>
-        isNormalTab(tab) &&
-        tab.id !== undefined &&
-        tab.groupId !== undefined &&
-        tab.groupId >= 0
-    )
-    .map((tab) => tab.id);
-
-  if (groupedIds.length > 0) {
-    await chrome.tabs.ungroup(groupedIds);
+  } catch {
+    // Tab no longer exists or is inaccessible.
   }
 }
+
+// ---------------------------------------------------------------------------
+// AI classification
+// ---------------------------------------------------------------------------
 
 async function resolveCategoryForTab(tab) {
   const host = extractHost(tab.url);
@@ -562,30 +645,17 @@ async function classifyWithOpenRouter(tab, host, settings) {
 
 async function callOpenRouterClassification(settings, userContent) {
   try {
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${settings.apiKey}`
-      },
-      body: JSON.stringify({
-        model: settings.model,
-        temperature: 0,
-        max_tokens: 40,
-        messages: [
-          { role: "system", content: OPENROUTER_SYSTEM_PROMPT },
-          { role: "user", content: userContent }
-        ]
-      })
-    });
+    const response = await requestChatCompletion(settings, [
+      { role: "system", content: OPENROUTER_SYSTEM_PROMPT },
+      { role: "user", content: userContent }
+    ]);
 
     if (!response.ok) {
       return null;
     }
 
     const data = await response.json();
-    const content = data?.choices?.[0]?.message?.content || "";
-    return extractCategory(content);
+    return extractCategory(readMessageContent(data));
   } catch {
     return null;
   }
@@ -609,9 +679,13 @@ function extractCategory(content) {
   }
 
   const lower = normalized.toLowerCase();
-  const matched = AI_CATEGORY_KEYS.find((key) => new RegExp(`\\b${escapeRegExp(key)}\\b`, "i").test(lower));
-  return matched || null;
+  const matched = AI_CATEGORY_REGEXES.find(({ regex }) => regex.test(lower));
+  return matched ? matched.key : null;
 }
+
+// ---------------------------------------------------------------------------
+// Runtime state / cache
+// ---------------------------------------------------------------------------
 
 async function getAISettings() {
   await ensureRuntimeStateLoaded();
@@ -661,11 +735,13 @@ function scheduleCachePersist() {
     clearTimeout(RUNTIME_STATE.cacheSaveTimer);
   }
 
-  RUNTIME_STATE.cacheSaveTimer = setTimeout(async () => {
+  RUNTIME_STATE.cacheSaveTimer = setTimeout(() => {
     RUNTIME_STATE.cacheSaveTimer = null;
-    await chrome.storage.local.set({
-      [STORAGE_KEYS.classificationCache]: serializeCache(RUNTIME_STATE.classificationCache)
-    });
+    chrome.storage.local
+      .set({ [STORAGE_KEYS.classificationCache]: serializeCache(RUNTIME_STATE.classificationCache) })
+      .catch(() => {
+        // Cache persist failed (e.g. storage full); will retry on next cache update.
+      });
   }, CACHE_SAVE_DEBOUNCE_MS);
 }
 
@@ -673,22 +749,16 @@ async function ensureRuntimeStateLoaded() {
   if (RUNTIME_STATE.initialized) {
     return;
   }
-
-  const stored = await chrome.storage.local.get([STORAGE_KEYS.aiSettings, STORAGE_KEYS.classificationCache]);
-  RUNTIME_STATE.settings = normalizeAISettings(stored[STORAGE_KEYS.aiSettings] || {});
-  RUNTIME_STATE.classificationCache = deserializeCache(stored[STORAGE_KEYS.classificationCache] || {});
-  RUNTIME_STATE.initialized = true;
-}
-
-function normalizeAISettings(raw) {
-  return {
-    enabled: Boolean(raw?.enabled),
-    apiKey: typeof raw?.apiKey === "string" ? raw.apiKey.trim() : "",
-    model: typeof raw?.model === "string" && raw.model.trim() ? raw.model.trim() : DEFAULT_AI_SETTINGS.model,
-    maxCacheEntries: Number.isFinite(raw?.maxCacheEntries)
-      ? Math.max(50, Math.floor(raw.maxCacheEntries))
-      : DEFAULT_AI_SETTINGS.maxCacheEntries
-  };
+  // Use a single shared promise so concurrent callers don't issue redundant storage reads.
+  if (!_runtimeStateLoadPromise) {
+    _runtimeStateLoadPromise = (async () => {
+      const stored = await chrome.storage.local.get([STORAGE_KEYS.aiSettings, STORAGE_KEYS.classificationCache]);
+      RUNTIME_STATE.settings = normalizeAISettings(stored[STORAGE_KEYS.aiSettings] || {});
+      RUNTIME_STATE.classificationCache = deserializeCache(stored[STORAGE_KEYS.classificationCache] || {});
+      RUNTIME_STATE.initialized = true;
+    })();
+  }
+  await _runtimeStateLoadPromise;
 }
 
 function deserializeCache(raw) {
@@ -728,6 +798,10 @@ function serializeCache(cacheMap) {
   return serialized;
 }
 
+// ---------------------------------------------------------------------------
+// Pure utilities
+// ---------------------------------------------------------------------------
+
 function normalizeCategoryKey(category) {
   if (typeof category !== "string") {
     return null;
@@ -766,7 +840,14 @@ function extractHost(url) {
 }
 
 function matchesAny(host, patterns) {
-  return patterns.some((pattern) => host === pattern || host.endsWith(`.${pattern}`) || host.includes(pattern));
+  return patterns.some((pattern) => {
+    if (pattern.endsWith(".")) {
+      // Dot-suffix pattern (e.g. "amazon.") matches amazon.com, amazon.co.uk, www.amazon.com
+      // but NOT famazon.com. Uses startsWith for root domains and includes for subdomains.
+      return host.startsWith(pattern) || host.includes(`.${pattern}`);
+    }
+    return host === pattern || host.endsWith(`.${pattern}`);
+  });
 }
 
 function isNormalTab(tab) {
@@ -806,6 +887,16 @@ function parseHttpUrl(url) {
   }
 }
 
+// Empty / "New tab" / loading titles sort before real strings in localeCompare,
+// which pushed freshly opened tabs to the top of each host cluster. Real titles first.
+function titlePlaceholderRank(title) {
+  const t = (title || "").trim().toLowerCase();
+  if (!t) return 2;
+  if (t === "new tab" || t === "untitled") return 1;
+  if (t.startsWith("loading")) return 1;
+  return 0;
+}
+
 function compareTabs(a, b) {
   const hostA = extractHost(a.url) || "";
   const hostB = extractHost(b.url) || "";
@@ -813,11 +904,19 @@ function compareTabs(a, b) {
     return hostA.localeCompare(hostB);
   }
 
-  const titleA = (a.title || "").toLowerCase();
-  const titleB = (b.title || "").toLowerCase();
+  const rankA = titlePlaceholderRank(a.title);
+  const rankB = titlePlaceholderRank(b.title);
+  if (rankA !== rankB) {
+    return rankA - rankB;
+  }
+
+  const titleA = (a.title || "").trim().toLowerCase();
+  const titleB = (b.title || "").trim().toLowerCase();
   if (titleA !== titleB) {
     return titleA.localeCompare(titleB);
   }
 
-  return (a.index ?? 0) - (b.index ?? 0);
+  const idA = a.id ?? 0;
+  const idB = b.id ?? 0;
+  return idA - idB;
 }
