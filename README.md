@@ -52,8 +52,9 @@ If no exact URL duplicate exists, entertainment single-instance rules apply next
 ## Files
 
 - `manifest.json`: MV3 extension manifest.
-- `background.js`: service worker with tab sorting + single-instance logic.
+- `background.js`: service worker (ES module) with tab sorting + single-instance logic.
 - `options.html` / `options.js`: extension settings UI for OpenRouter AI fallback.
+- `shared.js`: constants and helpers shared by the service worker and the settings page (storage keys, settings normalization, chat-completions request).
 
 ## Customize rules
 
@@ -69,7 +70,7 @@ Edit `background.js`:
 2. Turn on **Enable AI fallback**.
 3. Paste your OpenRouter API key.
 4. Keep default model or choose a slightly larger model on OpenRouter if free-tier classifiers miss retail or specialty shopping sites.
-5. Use **Test OpenRouter** in settings (toolbar popup or extension options) to confirm the API key and model return a reply without saving first.
+5. Use **Test Connection** in settings (toolbar popup or extension options) to confirm the API key and model return a reply without saving first.
 6. Save.
 
 AI is used only for tabs that do not match existing domain rules.
