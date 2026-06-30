@@ -95,4 +95,7 @@ After edits:
 
 - Domain rules still run first for speed and determinism.
 - AI results are cached by hostname to reduce API calls.
+- Unknown hosts are classified in **batches** (one request for many hosts) to cut API calls and latency.
+- A host that classifies as `other` or fails is not re-asked for ~6 hours (negative cooldown); confident results are cached for 30 days.
+- Classification problems (bad key, retired model id / 404, timeout, rate-limit 429) raise a `!` badge on the toolbar icon, and the last error is shown in settings under **AI Fallback**.
 - If OpenRouter returns **404 / No endpoints found**, the **model id** is wrong or retired. Copy the id from that model’s page on [openrouter.ai/models](https://openrouter.ai/models) (for example `qwen/qwen3.6-plus:free`, not `qwen/qwen3.6-plus-preview:free`).

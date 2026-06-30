@@ -102,7 +102,7 @@ export const REQUEST_TIMEOUT_MS = 12000;
 // classification and the settings "Test Connection" button. Aborts if the
 // server doesn't respond within timeoutMs so a slow provider can't hang a
 // reorganize pass (buildBuckets awaits every classification).
-export async function requestChatCompletion(settings, messages, { timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+export async function requestChatCompletion(settings, messages, { timeoutMs = REQUEST_TIMEOUT_MS, maxTokens = 40 } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -115,7 +115,7 @@ export async function requestChatCompletion(settings, messages, { timeoutMs = RE
       body: JSON.stringify({
         model: settings.model,
         temperature: 0,
-        max_tokens: 40,
+        max_tokens: maxTokens,
         thinking: { type: "disabled" }, // prevents GLM thinking mode; ignored by other providers
         messages
       }),

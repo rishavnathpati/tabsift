@@ -26,8 +26,15 @@ const WINDOW_REORGANIZE_LOCKS = new Map();
 // Cap concurrent AI classification requests during a single reorganize so a
 // fresh window full of unknown hosts doesn't fire dozens of calls at once.
 const AI_CLASSIFY_CONCURRENCY = 4;
+// Hosts classified per AI request — batching cuts calls dramatically on a fresh
+// window full of unknown sites.
+const AI_BATCH_SIZE = 16;
 // Cached host→category classifications expire after this long and get re-asked.
 const CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+// A host that classified as "other" (or whose classification failed) is not
+// re-asked until this cooldown elapses, so unknown hosts aren't hammered on
+// every reorganize.
+const NEGATIVE_COOLDOWN_MS = 1000 * 60 * 60 * 6; // 6 hours
 // Built-in rubric lines for the well-known categories. Custom categories the
 // user adds get a generic description so the AI prompt always covers every key.
 const CATEGORY_RUBRIC = {
@@ -58,13 +65,14 @@ function buildSystemPrompt(keys) {
   });
 
   return [
-    "You classify browser tabs into exactly one category. Reply with valid JSON only: {\"category\":\"<key>\"} — no markdown, no extra keys.",
+    "You classify browser tabs into categories. Each tab gets exactly one category.",
     `Allowed keys: ${keys.join(", ")}.`,
     "",
     "Category rubric (pick the most specific match; prefer a real category over other):",
     ...rubricLines,
     "",
-    "Reply with JSON only, e.g. {\"category\":\"docs\"}."
+    "Reply with valid JSON only: a JSON array with one object per tab, each",
+    '{"host":"<host>","category":"<key>"}. No markdown, no commentary, no extra keys.'
   ].join("\n");
 }
 
@@ -83,7 +91,9 @@ const RUNTIME_STATE = {
   initialized: false,
   settings: { ...DEFAULT_AI_SETTINGS },
   classificationCache: new Map(),
-  cacheSaveTimer: null
+  cacheSaveTimer: null,
+  lastAIError: null,
+  lastAIErrorAt: 0
 };
 // Sentinel promise that prevents concurrent callers from racing through ensureRuntimeStateLoaded.
 let _runtimeStateLoadPromise = null;
@@ -165,6 +175,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .then(() => sendResponse({ ok: true }))
       .catch(() => sendResponse({ ok: false }));
     return true; // keep channel open for async response
+  }
+
+  if (message.action === "getAIStatus") {
+    sendResponse({ lastError: RUNTIME_STATE.lastAIError, lastErrorAt: RUNTIME_STATE.lastAIErrorAt });
+    return false; // responded synchronously
   }
 });
 
@@ -442,21 +457,64 @@ async function reorganizeWindowOnce(windowId) {
 
 async function buildBuckets(tabs) {
   const buckets = new Map();
-
-  groupingRules.forEach((rule) => {
-    buckets.set(rule.key, []);
-  });
+  groupingRules.forEach((rule) => buckets.set(rule.key, []));
   buckets.set("other", []);
 
-  const categorizedTabs = await mapWithConcurrency(tabs, AI_CLASSIFY_CONCURRENCY, async (tab) => ({
-    tab,
-    category: await resolveCategoryForTab(tab)
-  }));
+  const settings = await getAISettings();
+  const aiEnabled = Boolean(settings.enabled && settings.apiKey);
 
-  categorizedTabs.forEach(({ tab, category }) => {
-    const resolvedCategory = buckets.has(category) ? category : "other";
-    buckets.get(resolvedCategory).push(tab);
-  });
+  const assignments = new Map(); // tab -> category
+  const unknownHosts = new Map(); // host -> { info, tabs[] }
+
+  // Phase 1: domain rules + cache. Collect hosts that still need the AI.
+  for (const tab of tabs) {
+    const host = extractHost(tab.url);
+    if (!host) {
+      assignments.set(tab, "other");
+      continue;
+    }
+
+    const ruleKey = findGroupingRuleForHost(host)?.key;
+    if (ruleKey) {
+      assignments.set(tab, ruleKey);
+      continue;
+    }
+
+    if (!aiEnabled) {
+      assignments.set(tab, "other");
+      continue;
+    }
+
+    const cached = lookupCachedCategory(host);
+    if (cached) {
+      assignments.set(tab, cached);
+      continue;
+    }
+
+    let group = unknownHosts.get(host);
+    if (!group) {
+      group = { info: { host, title: tab.title || "", url: tab.url || "" }, tabs: [] };
+      unknownHosts.set(host, group);
+    }
+    group.tabs.push(tab);
+  }
+
+  // Phase 2: classify the unknown hosts in batches, cache, and assign.
+  if (unknownHosts.size > 0) {
+    const classified = await classifyUnknownHosts([...unknownHosts.values()].map((g) => g.info), settings);
+    for (const [host, group] of unknownHosts) {
+      const category = classified.get(host) || "other";
+      storeCachedCategory(host, category);
+      group.tabs.forEach((tab) => assignments.set(tab, category));
+    }
+    pruneCache(settings.maxCacheEntries);
+    scheduleCachePersist();
+  }
+
+  for (const tab of tabs) {
+    const category = assignments.get(tab) || "other";
+    buckets.get(buckets.has(category) ? category : "other").push(tab);
+  }
 
   return buckets;
 }
@@ -613,93 +671,202 @@ async function focusTabById(tabId) {
 // AI classification
 // ---------------------------------------------------------------------------
 
-async function resolveCategoryForTab(tab) {
-  const host = extractHost(tab.url);
-  if (!host) {
-    return "other";
-  }
+// Classify a set of unique hosts, batched into AI_BATCH_SIZE-sized requests run
+// with bounded concurrency. Returns a Map host -> category (real or "other").
+async function classifyUnknownHosts(hostInfos, settings) {
+  const chunks = chunkArray(hostInfos, AI_BATCH_SIZE);
+  const chunkResults = await mapWithConcurrency(chunks, AI_CLASSIFY_CONCURRENCY, (chunk) =>
+    classifyHostBatch(chunk, settings)
+  );
 
-  const matchedRule = findGroupingRuleForHost(host);
-  if (matchedRule) {
-    return matchedRule.key;
-  }
-
-  const settings = await getAISettings();
-  if (!settings.enabled || !settings.apiKey) {
-    return "other";
-  }
-
-  const cachedCategory = await getCachedCategory(host);
-  if (cachedCategory) {
-    return cachedCategory;
-  }
-
-  const aiCategory = await classifyWithOpenRouter(tab, host, settings);
-  if (!aiCategory) {
-    return "other";
-  }
-
-  await setCachedCategory(host, aiCategory, settings.maxCacheEntries);
-  return aiCategory;
+  const result = new Map();
+  chunkResults.forEach((map) => {
+    if (map) {
+      map.forEach((category, host) => result.set(host, category));
+    }
+  });
+  return result;
 }
 
-async function classifyWithOpenRouter(tab, host, settings) {
-  const userContent = [
-    "Classify this tab using title, hostname, and URL.",
-    `Choose exactly one key from: ${aiCategoryKeys.join(", ")}.`,
-    "If the user is shopping or viewing product/store pages (including specialty shops like bikes, parts, outdoor gear), use shopping.",
-    `Title: ${tab.title || ""}`,
-    `Hostname: ${host}`,
-    `URL: ${tab.url || ""}`
+// Classify one batch of hosts. Always returns a Map covering every host in the
+// chunk — hosts the model omits or that fail to classify fall back to "other".
+async function classifyHostBatch(chunk, settings) {
+  const userContent = buildBatchUserContent(chunk);
+  // ~28 tokens/host of JSON, plus headroom; capped so a huge batch can't blow up.
+  const maxTokens = Math.min(2048, 64 + chunk.length * 28);
+
+  let parsed = extractBatchCategories(await requestClassificationContent(settings, userContent, maxTokens), chunk);
+  if (!parsed) {
+    const retry = `${userContent}\n\nReturn ONLY a JSON array, one object per tab: [{"host":"<host>","category":"<key>"}]. Allowed keys: ${aiCategoryKeys.join(", ")}.`;
+    parsed = extractBatchCategories(await requestClassificationContent(settings, retry, maxTokens), chunk);
+  }
+
+  const map = new Map();
+  for (const item of chunk) {
+    map.set(item.host, (parsed && parsed.get(item.host)) || "other");
+  }
+  return map;
+}
+
+function buildBatchUserContent(chunk) {
+  const lines = chunk.map((item, i) =>
+    `${i + 1}. host=${item.host} | title=${(item.title || "").slice(0, 160)} | url=${(item.url || "").slice(0, 200)}`
+  );
+  return [
+    "Classify each browser tab below into exactly one allowed category.",
+    `Allowed keys: ${aiCategoryKeys.join(", ")}.`,
+    'Return ONLY a JSON array, one object per tab: [{"host":"<host>","category":"<key>"}].',
+    "",
+    "Tabs:",
+    ...lines
   ].join("\n");
-
-  const category = await callOpenRouterClassification(settings, userContent);
-  if (category) {
-    return category;
-  }
-
-  const retryContent = `${userContent}\n\nReply again with only JSON: {\"category\":\"<one_allowed_key>\"}. The category string must be one of: ${aiCategoryKeys.join(", ")}.`;
-  return callOpenRouterClassification(settings, retryContent);
 }
 
-async function callOpenRouterClassification(settings, userContent) {
-  try {
-    const response = await requestChatCompletion(settings, [
-      { role: "system", content: openRouterSystemPrompt },
-      { role: "user", content: userContent }
-    ]);
+// Send one classification request, with a single 429 backoff retry. Returns the
+// raw message content, or null on failure. Records/clears the surfaced AI error.
+async function requestClassificationContent(settings, userContent, maxTokens) {
+  const messages = [
+    { role: "system", content: openRouterSystemPrompt },
+    { role: "user", content: userContent }
+  ];
 
-    if (!response.ok) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await requestChatCompletion(settings, messages, { maxTokens });
+
+      if (response.status === 429 && attempt === 0) {
+        await delay(Math.min(retryAfterMs(response) ?? 1500, 8000));
+        continue;
+      }
+
+      if (!response.ok) {
+        recordAIError(response.status === 429 ? "Rate limited (HTTP 429) — try again later" : `Provider returned HTTP ${response.status}`);
+        return null;
+      }
+
+      const data = await response.json();
+      clearAIError();
+      return readMessageContent(data);
+    } catch (err) {
+      recordAIError(err?.name === "AbortError" ? "Request timed out" : err?.message || "Request failed");
       return null;
     }
+  }
 
-    const data = await response.json();
-    return extractCategory(readMessageContent(data));
+  return null;
+}
+
+// Tolerant parse of a batch reply into Map host -> category. Accepts a JSON
+// array of {host,category}, or an object {host: category} / {host:{category}}.
+// Returns null if nothing usable parses (caller then retries or falls back).
+function extractBatchCategories(content, chunk) {
+  const json = extractJsonBlock(content);
+  if (!json) {
+    return null;
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(json);
   } catch {
     return null;
   }
+
+  const hostsInChunk = new Set(chunk.map((item) => item.host));
+  const byHost = new Map();
+  const assign = (host, category) => {
+    const h = typeof host === "string" ? host.trim().toLowerCase() : "";
+    const c = normalizeCategoryKey(category);
+    if (h && c && hostsInChunk.has(h)) {
+      byHost.set(h, c);
+    }
+  };
+
+  if (Array.isArray(parsed)) {
+    parsed.forEach((item) => assign(item?.host, item?.category));
+  } else if (parsed && typeof parsed === "object") {
+    Object.entries(parsed).forEach(([host, value]) =>
+      assign(host, typeof value === "string" ? value : value?.category)
+    );
+  } else {
+    return null;
+  }
+
+  return byHost.size > 0 ? byHost : null;
 }
 
-function extractCategory(content) {
+// Pull the first JSON array (preferred) or object out of a reply, tolerating
+// code fences and surrounding prose.
+function extractJsonBlock(content) {
   if (!content || typeof content !== "string") {
     return null;
   }
 
-  const normalized = content.trim().replace(/^```json\s*/i, "").replace(/^```/, "").replace(/```$/, "").trim();
+  const stripped = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
 
-  try {
-    const parsed = JSON.parse(normalized);
-    const candidate = normalizeCategoryKey(parsed?.category);
-    if (candidate) {
-      return candidate;
-    }
-  } catch {
-    // fall through to pattern matching
+  const arrStart = stripped.indexOf("[");
+  const arrEnd = stripped.lastIndexOf("]");
+  if (arrStart !== -1 && arrEnd > arrStart) {
+    return stripped.slice(arrStart, arrEnd + 1);
   }
 
-  const lower = normalized.toLowerCase();
-  const matched = aiCategoryRegexes.find(({ regex }) => regex.test(lower));
-  return matched ? matched.key : null;
+  const objStart = stripped.indexOf("{");
+  const objEnd = stripped.lastIndexOf("}");
+  if (objStart !== -1 && objEnd > objStart) {
+    return stripped.slice(objStart, objEnd + 1);
+  }
+
+  return null;
+}
+
+function recordAIError(message) {
+  RUNTIME_STATE.lastAIError = message;
+  RUNTIME_STATE.lastAIErrorAt = Date.now();
+  setBadge("!", "#b42318");
+}
+
+function clearAIError() {
+  RUNTIME_STATE.lastAIError = null;
+  RUNTIME_STATE.lastAIErrorAt = 0;
+  setBadge("", "");
+}
+
+function setBadge(text, color) {
+  try {
+    chrome.action.setBadgeText({ text });
+    if (color) {
+      chrome.action.setBadgeBackgroundColor({ color });
+    }
+  } catch {
+    // action API unavailable in this context; ignore.
+  }
+}
+
+function chunkArray(items, size) {
+  const chunks = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function retryAfterMs(response) {
+  const header = response.headers?.get?.("retry-after");
+  if (!header) {
+    return null;
+  }
+
+  const seconds = Number(header);
+  if (Number.isFinite(seconds)) {
+    return Math.max(0, seconds * 1000);
+  }
+
+  const date = Date.parse(header);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -711,34 +878,42 @@ async function getAISettings() {
   return RUNTIME_STATE.settings;
 }
 
-async function getCachedCategory(host) {
-  await ensureRuntimeStateLoaded();
+// Synchronous cache read (callers ensure runtime state is loaded first).
+// Positive categories live until the 30-day TTL applied at load; a cached
+// "other" is only honored within NEGATIVE_COOLDOWN_MS, then re-asked.
+function lookupCachedCategory(host) {
   const entry = RUNTIME_STATE.classificationCache.get(host);
   if (!entry) {
     return null;
   }
 
-  return normalizeCategoryKey(entry.category);
+  const category = normalizeCategoryKey(entry.category);
+  if (!category) {
+    RUNTIME_STATE.classificationCache.delete(host);
+    return null;
+  }
+
+  if (category !== "other") {
+    return category;
+  }
+
+  if (Date.now() - entry.updatedAt < NEGATIVE_COOLDOWN_MS) {
+    return "other";
+  }
+
+  RUNTIME_STATE.classificationCache.delete(host);
+  return null;
 }
 
-async function setCachedCategory(host, category, maxCacheEntries) {
-  await ensureRuntimeStateLoaded();
-  const normalizedCategory = normalizeCategoryKey(category);
-  if (!normalizedCategory) {
-    return;
-  }
-
-  if (RUNTIME_STATE.classificationCache.has(host)) {
-    RUNTIME_STATE.classificationCache.delete(host);
-  }
-
+// Synchronous cache write. Stores "other"/negative results too so the cooldown
+// can suppress repeat lookups. Re-inserts to refresh LRU recency.
+function storeCachedCategory(host, category) {
+  const normalized = normalizeCategoryKey(category) || "other";
+  RUNTIME_STATE.classificationCache.delete(host);
   RUNTIME_STATE.classificationCache.set(host, {
-    category: normalizedCategory,
+    category: normalized,
     updatedAt: Date.now()
   });
-
-  pruneCache(maxCacheEntries);
-  scheduleCachePersist();
 }
 
 function pruneCache(maxCacheEntries) {

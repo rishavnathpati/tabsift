@@ -35,6 +35,7 @@ const ui = {
   testBtn: document.getElementById("testBtn"),
   clearCacheBtn: document.getElementById("clearCacheBtn"),
   status: document.getElementById("status"),
+  aiHealth: document.getElementById("aiHealth"),
   rulesList: document.getElementById("rulesList"),
   addRuleBtn: document.getElementById("addRuleBtn"),
   saveRulesBtn: document.getElementById("saveRulesBtn"),
@@ -68,6 +69,8 @@ async function init() {
 
   const storedRules = await chrome.storage.local.get([STORAGE_KEYS.groupingRules]);
   renderRules(normalizeGroupingRules(storedRules[STORAGE_KEYS.groupingRules]));
+
+  showAIHealth();
 
   ui.provider.addEventListener("change", updateProviderUI);
   ui.sortNowBtn.addEventListener("click", sortAllTabs);
@@ -108,10 +111,28 @@ async function sortAllTabs() {
   try {
     await chrome.runtime.sendMessage({ action: "reorganizeAll" });
     setStatus("Tabs sorted.");
+    showAIHealth(); // a sort may have hit (or cleared) an AI error
   } catch (err) {
     setStatus(`Sort failed: ${err?.message || String(err)}`, true);
   } finally {
     ui.sortNowBtn.disabled = false;
+  }
+}
+
+// Pull the worker's last AI classification error (if any) and surface it.
+async function showAIHealth() {
+  try {
+    const status = await chrome.runtime.sendMessage({ action: "getAIStatus" });
+    if (status?.lastError) {
+      const when = status.lastErrorAt ? ` (${new Date(status.lastErrorAt).toLocaleString()})` : "";
+      ui.aiHealth.textContent = `Last AI classification error: ${status.lastError}${when}`;
+      ui.aiHealth.classList.add("status--error");
+    } else {
+      ui.aiHealth.textContent = "";
+      ui.aiHealth.classList.remove("status--error");
+    }
+  } catch {
+    // Worker asleep or messaging unavailable; leave the line blank.
   }
 }
 
