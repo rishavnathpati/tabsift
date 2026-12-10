@@ -13,6 +13,11 @@ let automationEnabled = true;
 export function initQuickPanel() {
   el("powerBtn").addEventListener("click", togglePower);
   el("sortNowBtn").addEventListener("click", sortAllTabs);
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.action === "statusChanged") {
+      renderSummary();
+    }
+  });
   chrome.storage.onChanged.addListener((changes, area) => {
     const relevant = [STORAGE_KEYS.automationEnabled, STORAGE_KEYS.aiSettings, STORAGE_KEYS.groupingRules];
     if (area === "local" && relevant.some((key) => key in changes)) {
@@ -48,9 +53,19 @@ export async function renderSummary() {
 
   const aiError = el("aiError");
   if (aiError) {
-    aiError.textContent = settings.enabled && status?.lastError ? `AI sorting failed: ${status.lastError}` : "";
+    aiError.textContent = settings.enabled && status?.lastError
+      ? `AI sorting failed ${timeAgo(status.lastErrorAt)} with ${status.lastErrorModel}: ${status.lastError}`
+      : "";
   }
   return status;
+}
+
+function timeAgo(timestamp) {
+  const minutes = Math.round((Date.now() - timestamp) / 60000);
+  if (minutes < 1) {
+    return "just now";
+  }
+  return minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
 }
 
 async function togglePower() {

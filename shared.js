@@ -153,6 +153,10 @@ export function activeProvider(settings) {
   };
 }
 
+export function isFreeOpenRouterModel(model) {
+  return model === "openrouter/free" || model.endsWith(":free");
+}
+
 // What's still missing before this provider can classify, or "" when ready.
 export function providerProblem(provider) {
   if (provider.kind === "cli") {
@@ -188,22 +192,43 @@ export async function complete(provider, { system, user, maxTokens = 256 }) {
   }
 }
 
+// Endpoint + model pairs that reject `thinking: disabled` because they always think.
+const alwaysThinks = new Set();
+// Room for the thinking those models do before the answer.
+const THINKING_TOKEN_ALLOWANCE = 2048;
+
 async function completeViaApi(provider, system, user, maxTokens) {
   const messages = [
     ...(system ? [{ role: "system", content: system }] : []),
     { role: "user", content: user }
   ];
+  const modelKey = `${provider.apiBaseUrl}|${provider.model}`;
   const body = { model: provider.model, temperature: 0, max_tokens: maxTokens, messages };
-  if (provider.id === "custom") {
-    body.thinking = { type: "disabled" }; // turns off GLM thinking mode; others ignore it
+  // Turns off GLM-style thinking for speed. Most providers ignore the field,
+  // but a model that always thinks rejects the request, so retry without it.
+  const askNoThinking = provider.id === "custom" && !alwaysThinks.has(modelKey);
+  if (askNoThinking) {
+    body.thinking = { type: "disabled" };
+  } else if (alwaysThinks.has(modelKey)) {
+    body.max_tokens = maxTokens + THINKING_TOKEN_ALLOWANCE;
   }
 
-  const response = await fetchWithTimeout(`${provider.apiBaseUrl}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${provider.apiKey}` },
-    body: JSON.stringify(body)
-  });
-  const data = await readJson(response);
+  const post = () =>
+    fetchWithTimeout(`${provider.apiBaseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${provider.apiKey}` },
+      body: JSON.stringify(body)
+    });
+  let response = await post();
+  let data = await readJson(response);
+
+  if (askNoThinking && response.status === 400 && /think|reason/i.test(errorDetail(data))) {
+    alwaysThinks.add(modelKey);
+    delete body.thinking;
+    body.max_tokens = maxTokens + THINKING_TOKEN_ALLOWANCE;
+    response = await post();
+    data = await readJson(response);
+  }
 
   if (!response.ok) {
     return {
@@ -235,11 +260,12 @@ async function readJson(response) {
   }
 }
 
+function errorDetail(data) {
+  return (typeof data?.error === "string" ? data.error : data?.error?.message) || data?.message || "";
+}
+
 function describeHttpError(response, data, provider) {
-  const detail =
-    (typeof data?.error === "string" ? data.error : data?.error?.message) ||
-    data?.message ||
-    response.statusText;
+  const detail = errorDetail(data) || response.statusText;
   if (response.status === 401 || response.status === 403) {
     const shape = provider.keyPrefix && !provider.apiKey.startsWith(provider.keyPrefix)
       ? ` ${provider.label} keys start with "${provider.keyPrefix}"; this looks like a key from another service.`
@@ -250,7 +276,10 @@ function describeHttpError(response, data, provider) {
     return `Model not found (HTTP 404): ${detail}. Use Load models to pick a current ID.`;
   }
   if (response.status === 429) {
-    return "Rate limited (HTTP 429). Try again later.";
+    const free = provider.id === "openrouter" && isFreeOpenRouterModel(provider.model)
+      ? " Free OpenRouter models allow only a few requests a minute."
+      : "";
+    return `${provider.label} is rate limiting requests (HTTP 429).${free} Tabsift asks again in about 10 minutes.`;
   }
   return `HTTP ${response.status}: ${detail}`;
 }

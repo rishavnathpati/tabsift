@@ -6,7 +6,8 @@ import {
   normalizeGroupingRules,
   activeProvider,
   providerProblem,
-  complete
+  complete,
+  isFreeOpenRouterModel
 } from "./shared.js";
 import {
   CONTENT_CACHE_PREFIX,
@@ -101,7 +102,8 @@ const RUNTIME_STATE = {
   classificationCache: new Map(),
   cacheSaveTimer: null,
   lastAIError: null,
-  lastAIErrorAt: 0
+  lastAIErrorAt: 0,
+  lastAIErrorModel: ""
 };
 // Sentinel promise that prevents concurrent callers from racing through ensureRuntimeStateLoaded.
 let _runtimeStateLoadPromise = null;
@@ -226,7 +228,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .then(() => sendResponse({
         automationEnabled: RUNTIME_STATE.automationEnabled,
         lastError: RUNTIME_STATE.lastAIError,
-        lastErrorAt: RUNTIME_STATE.lastAIErrorAt
+        lastErrorAt: RUNTIME_STATE.lastAIErrorAt,
+        lastErrorModel: RUNTIME_STATE.lastAIErrorModel
       }))
       .catch(() => sendResponse({}));
     return true;
@@ -721,7 +724,9 @@ async function focusTabById(tabId) {
 // answer; failed batches are left out so they're retried later, not cached.
 async function classifyUnknownLinks(linkInfos, provider) {
   const chunks = chunkArray(linkInfos, AI_BATCH_SIZE[provider.kind]);
-  const chunkResults = await mapWithConcurrency(chunks, AI_CLASSIFY_CONCURRENCY, (chunk) =>
+  // Free OpenRouter models allow only a few requests a minute.
+  const concurrency = provider.id === "openrouter" && isFreeOpenRouterModel(provider.model) ? 1 : AI_CLASSIFY_CONCURRENCY;
+  const chunkResults = await mapWithConcurrency(chunks, concurrency, (chunk) =>
     classifyLinkBatch(chunk, provider)
   );
 
@@ -749,7 +754,7 @@ async function classifyLinkBatch(chunk, provider) {
     parsed = second === null ? null : extractBatchCategories(second, chunk, aiCategoryKeys);
   }
   if (!parsed) {
-    recordAIError("The model's reply wasn't the expected JSON. Try a different model.");
+    recordAIError("The model's reply wasn't the expected JSON. Try a different model.", provider);
     return null;
   }
 
@@ -774,22 +779,36 @@ async function requestClassificationContent(provider, userContent, maxTokens) {
       await delay(Math.min(result.retryAfterMs ?? 1500, 8000));
       continue;
     }
-    recordAIError(result.error);
+    recordAIError(result.error, provider);
     return null;
   }
   return null;
 }
 
-function recordAIError(message) {
+function recordAIError(message, provider) {
   RUNTIME_STATE.lastAIError = message;
   RUNTIME_STATE.lastAIErrorAt = Date.now();
+  RUNTIME_STATE.lastAIErrorModel = provider.model || provider.label;
   refreshBadge();
+  announceStatusChange();
 }
 
 function clearAIError() {
+  if (RUNTIME_STATE.lastAIError === null) {
+    return;
+  }
   RUNTIME_STATE.lastAIError = null;
   RUNTIME_STATE.lastAIErrorAt = 0;
+  RUNTIME_STATE.lastAIErrorModel = "";
   refreshBadge();
+  announceStatusChange();
+}
+
+// Open popups and settings pages refresh their AI status line.
+function announceStatusChange() {
+  chrome.runtime.sendMessage({ action: "statusChanged" }).catch(() => {
+    // No page is open.
+  });
 }
 
 // The toolbar icon shows "off" while paused and "!" when AI sorting failed.

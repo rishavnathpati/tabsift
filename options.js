@@ -459,8 +459,9 @@ async function testConnection() {
 
     const content = result.content.trim();
     const model = provider.model || "its default model";
+    const unsaved = ui.saveBtn.disabled ? "" : " Save to start sorting with these settings.";
     if (/\bpong\b/i.test(content)) {
-      setStatus(`Connected. ${provider.label} answered with ${model}.`);
+      setStatus(`Connected. ${provider.label} answered with ${model}.${unsaved}`);
     } else if (content) {
       setStatus(`Connected, but the reply was unexpected: ${content.slice(0, 100)}${content.length > 100 ? "…" : ""}`, "error");
     } else {
