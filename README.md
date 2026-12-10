@@ -1,100 +1,125 @@
-# AutoGroup Tabs (Brave Extension)
+<img src="icons/icon-128.png" width="72" alt="" />
 
-AutoGroup Tabs is a lightweight Manifest V3 extension for Brave/Chromium that:
+# Tabsift
 
-- keeps similar tabs **sorted** next to each other by category (GitHub tabs together, in tab-strip order; **not** Chrome tab groups),
-- closes a new tab that duplicates an open URL and focuses the existing one,
-- keeps one tab per streaming site per window (YouTube, Hotstar, Prime Video): a new link opens **in the existing tab**,
-- adds smart tab search from the address bar.
+Tabsift keeps your browser tabs in order. When you open a tab, Tabsift moves it next to tabs of the same kind, closes it if you already have that page open, and can ask an AI model where to put sites it doesn't recognize.
 
-Optional AI sorting places links your rules don't cover, using the page title, hostname and URL path, so related content from different sites lands in the same category.
+It runs in Brave, Chrome, Edge, and other Chromium browsers.
 
-## Turning it on and off
+![The same seven tabs before and after Tabsift sorts them](docs/screenshots/sorting.png)
 
-Click the toolbar icon and use **Turn off** / **Turn on**. While it's off, nothing is sorted or closed automatically and the icon shows an `off` badge. **Sort tabs now** still works as a one-off, and `ag` search keeps working. Turning it back on sorts open windows once to catch up.
+## What it does
 
-## Current behavior
+### Sorts tabs by category
 
-- Sorts non-pinned HTTP/HTTPS tabs by category; pinned tabs are left alone.
-- Within a category, tabs cluster by site and keep the order you gave them (titles changing, e.g. unread counts, no longer reshuffle them).
-- Duplicate checks run when a tab is **new** or **arrives from another site**. Navigating inside a site (YouTube recommendations, GitHub links, single-page-app route changes) never closes the tab you're using.
-- Exact duplicate URL check is global; the streaming single-instance check is per window and covers `youtube.com`/`youtu.be`, `hotstar.com`/`disneyplus.com`, and `primevideo.com`.
-- After each pass, tab groups among non-pinned tabs are removed so categories stay contiguous.
-- Default categories: `work`, `mail`, `shopping`, `ai`, `entertainment`, `chat`, `social`, `docs`, `news`, then everything else.
-- Rules run first and are instant. AI runs only for unmatched links, in the background: rule-matched tabs are sorted immediately and AI-placed tabs move a moment later.
+Tabsift checks each tab's site against a list of categories and moves the tab into its category's place in the tab strip. GitHub tabs sit with other work tabs, Gmail with mail, and Amazon with Flipkart. Categories run left to right in the order you set, and tabs that match no category go at the end.
 
-## Smart tab search
+Tabsift reorders the tabs you have; it doesn't create Chrome tab groups. Pinned tabs stay where they are.
 
-- Native Brave option: `Cmd+Shift+A` (or `Ctrl+Shift+A` on Windows/Linux) opens built-in tab search.
-- Extension smart search: type `ag` + space in the address bar, then keywords.
-- Matches tab title, hostname, and URL; Enter jumps to the best match.
+### Closes duplicates
 
-## Install in Brave (Developer mode)
+If you open a page that is already open in any window, Tabsift closes the new tab and switches you to the old one. YouTube, Hotstar, and Prime Video get one tab per window: a new video link plays in the tab you already have.
 
-1. Open `brave://extensions`.
-2. Turn on **Developer mode**.
-3. Click **Load unpacked** and select this folder.
+Clicking links inside a site never closes your tab. Tabsift checks for duplicates only when a tab opens or arrives from another site.
 
-After pulling changes, click **Reload** on the extension card.
+### Pauses from the toolbar
 
-## Settings
+![The toolbar popup, on and paused](docs/screenshots/popup.png)
 
-- The toolbar icon opens a small popup: on/off, **Sort tabs now**, and a link to settings.
-- **Settings** (or `brave://extensions` → Details → Extension options) opens the full page.
+Click the Tabsift icon to turn sorting off or on. While it's off, Tabsift leaves your tabs alone and the icon shows an `off` badge. **Sort tabs now** still sorts every window on demand. When you turn Tabsift back on, it sorts all open windows once.
 
-### Grouping rules
+### Lets you edit the categories
 
-Add, remove, rename, and reorder categories; top to bottom is the tab order. Each category lists sites, separated by commas or new lines:
+![The grouping rules page](docs/screenshots/settings-rules.png)
 
-- `github.com` also matches its subdomains.
-- A trailing dot like `amazon.` matches every domain ending (amazon.in, amazon.co.uk).
-- Pasted links (`https://www.notion.so/page`) are reduced to the site.
+Each category is a list of sites. Type a site and press Enter or a comma to add it; click × to remove one.
 
-Rules apply to open windows as soon as you save. **Restore defaults** loads the built-in set (`DEFAULT_GROUPING_RULES` in `shared.js`). Changing the set of category names clears cached AI answers, since the right answer may have changed. Streaming single-instance sites are set in code (`ENTERTAINMENT_RULES` in `background.js`).
+- `github.com` also matches its subdomains, such as `gist.github.com`.
+- A trailing dot matches every ending: `amazon.` covers amazon.in, amazon.com, and amazon.co.uk.
+- A pasted link such as `https://www.notion.so/my-page` becomes `notion.so`.
 
-### AI providers
+The arrows reorder categories, and the order on this page is the order of your tabs. Tabsift ships with nine categories: work, mail, shopping, ai, entertainment, chat, social, docs, and news. **Restore defaults** brings them back.
 
-Pick one under **Smart AI sorting**. Each provider keeps its own key and model.
+### Asks AI about sites you have no rule for
+
+![The AI sorting page with OpenRouter selected](docs/screenshots/settings-ai.png)
+
+Rules handle the sites you know. For any other site, Tabsift can send the tab's title, site, and path to an AI model, which picks one of your categories. A tab from a bike shop you've never visited lands in shopping without a rule for it.
+
+AI sorting is off until you turn it on. Rules always run first, so the AI sees only tabs that no rule matches. Pick one provider:
 
 | Provider | What you need |
 |---|---|
-| **Claude Code** | The `claude` CLI, signed in to your Claude plan, plus the one-time helper setup below. Default model `haiku`. |
-| **Codex** | The `codex` CLI, signed in to your ChatGPT plan, plus the helper setup. Slower (~10 s per batch). |
-| **OpenRouter** | An API key from [openrouter.ai/keys](https://openrouter.ai/keys) (starts with `sk-or-`). Default model `openrouter/free`, which picks an available free model. |
-| **Gemini** | A Google AI Studio key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey). |
-| **Custom** | Any OpenAI-compatible endpoint: base URL (the part before `/chat/completions`), key, and model ID. |
+| Claude Code | The `claude` CLI, signed in to your Claude plan, and the [one-time helper setup](#claude-code-and-codex-setup). Uses `haiku` unless you choose another model. |
+| Codex | The `codex` CLI, signed in to your ChatGPT plan, and the same helper setup. Slower: about 10 seconds per batch of tabs. |
+| OpenRouter | An API key from [openrouter.ai/keys](https://openrouter.ai/keys). The default model, `openrouter/free`, picks a free model for you. |
+| Gemini | An API key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey). |
+| Custom | Any OpenAI-compatible endpoint: its base URL, an API key, and a model ID. |
 
-For API providers, **Load models** fills the model field's suggestions from the provider's `/models` list (free models only, for OpenRouter). **Test connection** sends one small request with the current form values, before saving.
+For API providers, **Load models** lists the provider's models (only the free ones, for OpenRouter), and **Test connection** sends one small request before you save.
 
-#### Helper setup for Claude Code / Codex (macOS, Linux)
+**What leaves your browser:** the site, path, and title of tabs that no rule matches. Tabsift never sends page content, query strings, or the part of a URL after `#`. It stores API keys in the browser's extension storage and sends them only to the provider you chose.
 
-Extensions can't start programs, so a small [native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) helper in `native-host/` runs the CLI for them. Settings show the exact command with your extension ID; from this folder it looks like:
+**How often it asks:** Tabsift sends tabs in batches and remembers each answer for up to 30 days, so a site you visit often costs one request, not one per visit. If a request fails, the icon shows a `!` badge and the settings page shows the error.
+
+### Searches tabs from the address bar
+
+Type `ts`, press Space, and type part of a tab's title or site. Press Enter to jump to the best match.
+
+## Install
+
+Tabsift isn't in the Chrome Web Store yet, so you load it from this folder.
+
+1. Download this repository, or clone it:
+
+   ```sh
+   git clone https://github.com/rishavnathpati/tabsift.git
+   ```
+
+2. Open `brave://extensions` or `chrome://extensions`.
+3. Turn on **Developer mode**.
+4. Click **Load unpacked** and choose the `tabsift` folder.
+
+To update, pull the latest changes and click the reload button on the Tabsift card.
+
+![The settings page](docs/screenshots/settings-general.png)
+
+Open the settings page from the popup's **Settings** button. It has three pages: **General**, **Grouping rules**, and **AI sorting**.
+
+## Claude Code and Codex setup
+
+Browser extensions can't start programs, so Tabsift uses a small helper to run the `claude` or `codex` command for it. The helper works on macOS and Linux and needs Node.js 18 or later.
+
+1. Install Claude Code or Codex and sign in.
+2. In Tabsift's settings, open **AI sorting** and choose **Claude Code** or **Codex**. The page shows a command with your extension ID filled in.
+3. In a terminal where `claude` or `codex` works, go to the `tabsift` folder and run that command. It looks like this:
+
+   ```sh
+   node native-host/install.mjs <extension-id>
+   ```
+
+4. Back in settings, click **Check again**, then **Test connection**.
+
+The installer registers the helper with every Chromium browser it finds. Run it again if you move the folder or install a CLI later.
+
+The helper runs each request as a plain question with no tools. Claude Code runs without tools, hooks, MCP servers, or a saved session; Codex runs in a read-only sandbox with its shell and web search turned off. A tab title can't make either one act on your computer.
+
+## Development
+
+Tabsift is plain JavaScript with no build step and no dependencies.
 
 ```sh
-node native-host/install.mjs <extension-id>
+npm test
 ```
 
-It registers the helper with every Chromium-family browser it finds (Brave, Chrome, Chromium, Edge, Vivaldi) and pins the current `node` and `PATH`, so run it from a terminal where `claude` / `codex` work. Run it again if you move this folder or install a CLI later.
-
-Each request runs the CLI as a plain completion: Claude Code with no tools, settings, hooks, MCP servers, or saved session; Codex with its shell and web tools disabled and a read-only sandbox. Tab titles are untrusted input, so the model can't act on them.
-
-## Privacy and cost notes
-
-- Only unmatched links are sent, as `host | path | title`. Query strings, fragments, and page bodies never leave the browser.
-- Answers are cached by that signature for 30 days; an `other` answer is re-asked after 6 hours. Failed requests aren't cached, so fixing a key or model takes effect right away.
-- Links are batched (16 per request for APIs, 50 for CLIs). The same link isn't asked twice within 10 minutes.
-- AI problems (bad key, retired model, timeout, rate limit) put a `!` badge on the icon and show in the popup and settings.
-- OpenRouter's "Missing Authentication header" means the key isn't an OpenRouter key; settings warn when it doesn't start with `sk-or-`.
-
-## Files
-
-- `manifest.json`: MV3 manifest.
-- `background.js`: service worker: sorting, duplicate policies, AI classification, omnibox search.
-- `shared.js`: storage keys, default rules, settings normalization, providers, and the request code shared by the worker and pages.
-- `classification.js`: compact link payloads for the AI and response parsing.
-- `popup.html` / `popup.js`: toolbar popup.
-- `options.html` / `options.js`: full settings page.
-- `controls.js`: on/off, Sort now, and the status summary used by both pages.
-- `options.css`: styles for both pages (system light/dark).
-- `native-host/host.mjs`, `native-host/install.mjs`: the Claude Code / Codex helper and its installer.
-- `tests/`: `npm test` (Node's built-in test runner).
+| File | Purpose |
+|---|---|
+| `manifest.json` | Extension manifest (Manifest V3) |
+| `background.js` | Sorting, duplicate handling, AI requests, and address-bar search |
+| `shared.js` | Default categories, settings, providers, and request code |
+| `classification.js` | Builds the AI request and reads its answer |
+| `popup.html`, `popup.js` | Toolbar popup |
+| `options.html`, `options.js`, `options.css` | Settings page (`options.css` also styles the popup) |
+| `controls.js` | On/off switch, **Sort tabs now**, and status, shared by both pages |
+| `native-host/` | The Claude Code and Codex helper and its installer |
+| `tests/` | Tests for Node's built-in test runner |
