@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>AutoGroup Tabs</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body class="popup" data-automation="on">
+    <main class="popup-shell">
+      <h1 class="popup-title"><img src="icons/icon-32.png" width="20" height="20" alt="" />AutoGroup Tabs</h1>
+
+      <section class="power" aria-label="Automatic sorting">
+        <span class="power-dot" aria-hidden="true"></span>
+        <div class="power-copy">
+          <p class="power-state" id="powerState">Auto-sort is on</p>
+          <p class="power-detail" id="powerDetail">New tabs are sorted and duplicates closed.</p>
+        </div>
+        <button id="powerBtn" class="button button--secondary power-button" type="button" aria-describedby="powerState">Turn off</button>
+      </section>
+
+      <p class="quick-meta">
+        <span id="categoryCount">0 categories</span>
+        <span class="meta-separator" aria-hidden="true"></span>
+        <span id="aiState">AI off</span>
+      </p>
+      <p class="ai-error" id="aiError" role="alert"></p>
+
+      <div class="popup-actions">
+        <button id="sortNowBtn" class="button button--primary" type="button">Sort tabs now</button>
+        <button id="openOptionsBtn" class="button button--quiet" type="button">Settings</button>
+      </div>
+      <div class="status" id="sortStatus" role="status" aria-live="polite"></div>
+    </main>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

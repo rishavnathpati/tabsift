@@ -4,381 +4,291 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AutoGroup Tabs Settings</title>
-    <style>
-      :root {
-        --bg: #f4f6fb;
-        --card: #ffffff;
-        --text: #1b2433;
-        --muted: #5c667a;
-        --line: #dce2ee;
-        --accent: #1f6feb;
-        --accent-soft: #e7f0ff;
-      }
-
-      * {
-        box-sizing: border-box;
-      }
-
-      body {
-        margin: 0;
-        min-width: 300px;
-        font-family: "Avenir Next", "Segoe UI", sans-serif;
-        color: var(--text);
-        font-size: 14px;
-        background: radial-gradient(circle at top right, #e8f0ff, var(--bg) 45%);
-      }
-
-      .wrap {
-        max-width: 100%;
-        margin: 10px 12px 12px;
-        padding: 0;
-      }
-
-      .card {
-        background: var(--card);
-        border: 1px solid var(--line);
-        border-radius: 12px;
-        padding: 14px;
-        box-shadow: 0 8px 24px rgba(31, 35, 45, 0.06);
-      }
-
-      h1 {
-        margin: 0 0 4px;
-        font-size: 18px;
-        line-height: 1.25;
-      }
-
-      p {
-        margin: 0;
-        color: var(--muted);
-      }
-
-      .section {
-        margin-top: 12px;
-        padding-top: 12px;
-        border-top: 1px solid var(--line);
-      }
-
-      .section-label {
-        font-size: 11px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        color: var(--muted);
-        margin-bottom: 10px;
-      }
-
-      .row {
-        display: grid;
-        grid-template-columns: 1fr;
-        align-items: start;
-        gap: 6px;
-        margin-bottom: 12px;
-      }
-
-      label {
-        font-weight: 600;
-      }
-
-      input[type="text"],
-      input[type="password"],
-      input[type="number"],
-      select {
-        width: 100%;
-        padding: 10px 12px;
-        border: 1px solid #c8d2e2;
-        border-radius: 10px;
-        font: inherit;
-        color: var(--text);
-        background-color: var(--card);
-      }
-
-      select {
-        cursor: pointer;
-      }
-
-      input[type="checkbox"] {
-        width: 18px;
-        height: 18px;
-      }
-
-      .checkbox-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        align-items: flex-start;
-      }
-
-      .checkbox-row span {
-        font-size: 13px;
-        color: var(--muted);
-        line-height: 1.35;
-      }
-
-      .field-hint {
-        margin: 6px 0 0;
-        font-size: 12px;
-        color: var(--muted);
-        line-height: 1.45;
-      }
-
-      .field-hint code {
-        background: var(--accent-soft);
-        color: var(--accent);
-        padding: 1px 5px;
-        border-radius: 4px;
-        font-size: 11px;
-        font-family: "Menlo", "Consolas", monospace;
-      }
-
-      .provider-note {
-        margin-bottom: 12px;
-        padding: 8px 10px;
-        background: var(--accent-soft);
-        border-radius: 8px;
-        font-size: 12px;
-        color: var(--muted);
-        line-height: 1.45;
-      }
-
-      .provider-note code {
-        color: var(--accent);
-        font-family: "Menlo", "Consolas", monospace;
-      }
-
-      button {
-        border: none;
-        border-radius: 10px;
-        padding: 10px 16px;
-        font: inherit;
-        font-weight: 600;
-        cursor: pointer;
-        background: var(--accent);
-        color: #fff;
-      }
-
-      button.secondary {
-        background: var(--accent-soft);
-        color: var(--accent);
-      }
-
-      button:disabled {
-        opacity: 0.55;
-        cursor: not-allowed;
-      }
-
-      .actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 10px;
-      }
-
-      .status {
-        margin-top: 12px;
-        min-height: 20px;
-        color: var(--muted);
-        font-size: 13px;
-      }
-
-      .status--error {
-        color: #b42318;
-      }
-
-      .rule {
-        border: 1px solid var(--line);
-        border-radius: 10px;
-        padding: 10px;
-        margin-bottom: 10px;
-        background: #fbfcfe;
-      }
-
-      .rule-head {
-        display: flex;
-        gap: 8px;
-        align-items: center;
-        margin-bottom: 8px;
-      }
-
-      .rule-key {
-        flex: 1;
-        font-weight: 600;
-      }
-
-      .rule-controls {
-        display: flex;
-        gap: 4px;
-      }
-
-      .rule-controls button {
-        padding: 6px 10px;
-        line-height: 1;
-        background: var(--accent-soft);
-        color: var(--accent);
-      }
-
-      .rule-controls button.rule-remove {
-        background: #fdecea;
-        color: #b42318;
-      }
-
-      .rule-controls button:disabled {
-        opacity: 0.4;
-      }
-
-      .rule textarea {
-        width: 100%;
-        padding: 8px 10px;
-        border: 1px solid #c8d2e2;
-        border-radius: 8px;
-        font: inherit;
-        font-size: 13px;
-        color: var(--text);
-        resize: vertical;
-      }
-
-      @media (min-width: 640px) {
-        body {
-          font-size: 16px;
-        }
-
-        .wrap {
-          max-width: 760px;
-          margin: 24px auto;
-          padding: 0 16px;
-        }
-
-        .card {
-          border-radius: 14px;
-          padding: 18px;
-        }
-
-        h1 {
-          font-size: 24px;
-        }
-
-        .section {
-          margin-top: 16px;
-          padding-top: 16px;
-        }
-
-        .row {
-          grid-template-columns: 200px 1fr;
-          align-items: center;
-          gap: 12px;
-        }
-
-        .checkbox-row span {
-          font-size: inherit;
-        }
-
-        .field-hint {
-          font-size: 13px;
-        }
-      }
-    </style>
+    <link rel="icon" href="icons/icon-32.png" />
+    <link rel="stylesheet" href="options.css" />
   </head>
-  <body>
-    <main class="wrap">
-      <section class="card">
-        <h1>AutoGroup Tabs</h1>
-        <p>Sorts tabs by category. Optional AI fallback classifies tabs that don't match domain rules.</p>
-
-        <!-- Quick action -->
-        <div class="section">
-          <div class="actions">
-            <button id="sortNowBtn" type="button">Sort All Tabs Now</button>
+  <body class="settings" data-automation="on">
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <img src="icons/icon-48.png" width="32" height="32" alt="" />
+          <div>
+            <p class="brand-name">AutoGroup Tabs</p>
+            <p class="brand-state">
+              <span class="power-dot" aria-hidden="true"></span>
+              <span class="when-on">Auto-sort on</span>
+              <span class="when-off">Auto-sort paused</span>
+            </p>
           </div>
         </div>
 
-        <!-- Grouping rules -->
-        <div class="section">
-          <p class="section-label">Grouping Rules</p>
-          <p class="field-hint" style="margin-top: 0">
-            Tabs are sorted top-to-bottom in this order. List hostnames separated by
-            commas or new lines. A trailing dot like <code>amazon.</code> matches every
-            domain ending (amazon.com, amazon.co.uk); a plain host like
-            <code>github.com</code> also matches its subdomains.
-          </p>
-          <div id="rulesList"></div>
-          <div class="actions">
-            <button id="addRuleBtn" class="secondary" type="button">+ Add category</button>
-            <button id="saveRulesBtn" type="button">Save rules</button>
-            <button id="resetRulesBtn" class="secondary" type="button">Reset to defaults</button>
-          </div>
-          <div class="status" id="rulesStatus"></div>
-        </div>
+        <nav class="nav" aria-label="Settings">
+          <a class="nav-item" href="#general" data-pane="general">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v7.5" /><path d="M6.6 7a7.5 7.5 0 1 0 10.8 0" /></svg>
+            General
+          </a>
+          <a class="nav-item" href="#rules" data-pane="rules">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5h10M9.5 12h10M9.5 17.5h10" /><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" /></svg>
+            Grouping rules
+          </a>
+          <a class="nav-item" href="#ai" data-pane="ai">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4l1.7 4.8L17.5 10.5l-4.8 1.7L11 17l-1.7-4.8L4.5 10.5l4.8-1.7z" /><path d="M18.5 15v5M16 17.5h5" /></svg>
+            AI sorting
+          </a>
+        </nav>
 
-        <!-- AI settings -->
-        <div class="section">
-          <p class="section-label">AI Fallback</p>
+        <p class="sidebar-foot" id="versionLabel"></p>
+      </aside>
 
-          <div class="row">
-            <label for="enabled">Enable AI fallback</label>
-            <div class="checkbox-row">
-              <input id="enabled" type="checkbox" />
-              <span>Use AI when domain rules don't match a tab.</span>
+      <main class="main">
+        <!-- General -->
+        <section class="pane" data-pane="general" aria-labelledby="generalHeading">
+          <header class="pane-header">
+            <div>
+              <h1 id="generalHeading">General</h1>
+              <p>Rules sort the sites you know. AI places the rest by what the page is about.</p>
             </div>
-          </div>
+          </header>
 
-          <div class="row">
-            <label for="provider">Provider</label>
-            <select id="provider">
-              <option value="openrouter">OpenRouter</option>
-              <option value="custom">Custom</option>
-            </select>
-          </div>
-
-          <!-- OpenRouter: preset endpoint note -->
-          <div id="section-openrouter">
-            <div class="provider-note">
-              Endpoint preset to <code>https://openrouter.ai/api/v1</code>.
-              Get your key at <code>openrouter.ai/keys</code>.
+          <div class="group">
+            <div class="row row--power">
+              <span class="power-dot" aria-hidden="true"></span>
+              <div class="row-text">
+                <p class="row-title" id="powerState">Auto-sort is on</p>
+                <p class="row-desc" id="powerDetail">New tabs are sorted and duplicates closed.</p>
+              </div>
+              <button id="powerBtn" class="button button--secondary" type="button" aria-describedby="powerState">Turn off</button>
             </div>
-          </div>
-
-          <!-- Custom: editable base URL -->
-          <div id="section-custom" style="display: none">
             <div class="row">
-              <label for="apiBaseUrl">API base URL</label>
-              <div>
-                <input id="apiBaseUrl" type="text" placeholder="https://api.z.ai/api/coding/paas/v4" autocomplete="off" />
-                <p class="field-hint">
-                  Z.AI coding plan: <code>https://api.z.ai/api/coding/paas/v4</code><br />
-                  Z.AI standard: <code>https://api.z.ai/api/paas/v4</code>
-                </p>
+              <div class="row-text">
+                <p class="row-title">Sort every window now</p>
+                <p class="row-desc">Runs once, even while auto-sort is paused.</p>
+              </div>
+              <button id="sortNowBtn" class="button button--primary" type="button">Sort tabs now</button>
+            </div>
+          </div>
+          <div class="status status--block" id="sortStatus" role="status" aria-live="polite"></div>
+
+          <h2 class="group-title">Setup</h2>
+          <div class="group">
+            <a class="row row--link" href="#rules">
+              <div class="row-text">
+                <p class="row-title">Grouping rules</p>
+                <p class="row-desc">Checked first. They never spend AI tokens.</p>
+              </div>
+              <span class="row-value" id="categoryCount">0 categories</span>
+              <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6" /></svg>
+            </a>
+            <a class="row row--link" href="#ai">
+              <div class="row-text">
+                <p class="row-title">AI sorting</p>
+                <p class="row-desc">Places links no rule covers.</p>
+              </div>
+              <span class="row-value" id="aiState">AI off</span>
+              <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6" /></svg>
+            </a>
+          </div>
+
+          <h2 class="group-title">Tab search</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-text">
+                <p class="row-title">Search open tabs from the address bar</p>
+                <p class="row-desc">Type <kbd>ag</kbd>, press <kbd>Space</kbd>, then part of a tab's title or site.</p>
               </div>
             </div>
           </div>
+        </section>
 
-          <div class="row">
-            <label for="apiKey">API key</label>
-            <input id="apiKey" type="password" placeholder="your provider API key" autocomplete="off" />
-          </div>
-
-          <div class="row">
-            <label for="model">Model</label>
+        <!-- Grouping rules -->
+        <section class="pane" data-pane="rules" aria-labelledby="rulesHeading" hidden>
+          <header class="pane-header">
             <div>
-              <input id="model" type="text" />
-              <p class="field-hint" id="model-hint"></p>
+              <h1 id="rulesHeading">Grouping rules</h1>
+              <p>Checked first, and they never spend AI tokens. Top to bottom is the tab order.</p>
             </div>
+            <button id="addRuleBtn" class="button button--secondary" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13" /></svg>
+              Add category
+            </button>
+          </header>
+
+          <details class="help">
+            <summary>How site matching works</summary>
+            <p>
+              Press Enter or type a comma after each site. <code>github.com</code> also covers its
+              subdomains, and a trailing dot such as <code>amazon.</code> covers every ending
+              (amazon.in, amazon.co.uk). Pasting a full link works too; only the site is kept.
+            </p>
+          </details>
+
+          <ol id="rulesList" class="rules" aria-label="Categories"></ol>
+
+          <footer class="savebar">
+            <button id="resetRulesBtn" class="button button--quiet" type="button">Restore defaults</button>
+            <div class="status" id="rulesStatus" role="status" aria-live="polite"></div>
+            <button id="saveRulesBtn" class="button button--primary" type="button">Save rules</button>
+          </footer>
+        </section>
+
+        <!-- AI sorting -->
+        <section class="pane" data-pane="ai" aria-labelledby="aiHeading" hidden>
+          <header class="pane-header">
+            <div>
+              <h1 id="aiHeading">AI sorting</h1>
+              <p>Places links no rule covers. Only the title, site and path are sent, never page content or query strings.</p>
+            </div>
+          </header>
+
+          <p class="alert" id="aiError" role="alert"></p>
+
+          <div class="group">
+            <label class="row row--switch" for="enabled">
+              <div class="row-text">
+                <p class="row-title">Smart AI sorting</p>
+                <p class="row-desc">Ask the provider below about links that match no rule.</p>
+              </div>
+              <span class="switch">
+                <input id="enabled" type="checkbox" role="switch" />
+                <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+              </span>
+            </label>
           </div>
 
-          <div class="row">
-            <label for="maxCacheEntries">Cache size (hosts)</label>
-            <input id="maxCacheEntries" type="number" min="50" max="5000" step="50" />
-          </div>
+          <fieldset id="aiFields" class="ai-fields">
+            <legend class="sr-only">AI provider settings</legend>
 
-          <div class="actions">
-            <button id="saveBtn" type="button">Save</button>
-            <button id="testBtn" class="secondary" type="button">Test Connection</button>
-            <button id="clearCacheBtn" class="secondary" type="button">Clear AI Cache</button>
-          </div>
+            <fieldset class="provider-picker">
+              <legend class="sr-only">Provider</legend>
+              <p class="group-title">Use a plan you already pay for</p>
+              <div class="group">
+                <label class="row provider-option">
+                  <input type="radio" name="provider" value="claude-code" />
+                  <span class="row-text">
+                    <span class="row-title">Claude Code</span>
+                    <span class="row-desc">Your Claude subscription, through the CLI</span>
+                  </span>
+                </label>
+                <label class="row provider-option">
+                  <input type="radio" name="provider" value="codex" />
+                  <span class="row-text">
+                    <span class="row-title">Codex</span>
+                    <span class="row-desc">Your ChatGPT subscription, through the CLI</span>
+                  </span>
+                </label>
+              </div>
 
-          <div class="status" id="status"></div>
-          <p class="field-hint" id="aiHealth"></p>
-        </div>
-      </section>
-    </main>
+              <p class="group-title">Use an API key</p>
+              <div class="group">
+                <label class="row provider-option">
+                  <input type="radio" name="provider" value="openrouter" />
+                  <span class="row-text">
+                    <span class="row-title">OpenRouter</span>
+                    <span class="row-desc">Free models available</span>
+                  </span>
+                </label>
+                <label class="row provider-option">
+                  <input type="radio" name="provider" value="gemini" />
+                  <span class="row-text">
+                    <span class="row-title">Gemini</span>
+                    <span class="row-desc">Google AI Studio key</span>
+                  </span>
+                </label>
+                <label class="row provider-option">
+                  <input type="radio" name="provider" value="custom" />
+                  <span class="row-text">
+                    <span class="row-title">Custom</span>
+                    <span class="row-desc">Any OpenAI-compatible endpoint</span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+
+            <h2 class="group-title" id="connectionTitle">Connection</h2>
+            <div class="group">
+              <div class="row" id="helperRow" hidden>
+                <p class="helper-status" id="helperStatus" role="status">Checking the local helper…</p>
+                <button id="recheckHelperBtn" class="button button--quiet" type="button">Check again</button>
+              </div>
+
+              <div class="field" id="helperSetup" hidden>
+                <p class="field-label">One-time setup</p>
+                <p class="field-hint">
+                  Chrome extensions can't start programs on their own, so a small helper does it.
+                  In Terminal, from the AutoGroup folder, run:
+                </p>
+                <div class="command">
+                  <code id="installCommand"></code>
+                  <button id="copyCommandBtn" class="input-action" type="button">Copy</button>
+                </div>
+              </div>
+
+              <div class="field" id="baseUrlRow" hidden>
+                <label class="field-label" for="apiBaseUrl">API base URL</label>
+                <input id="apiBaseUrl" type="url" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false" aria-describedby="baseUrlHint" />
+                <p class="field-hint" id="baseUrlHint">The part before <code>/chat/completions</code>.</p>
+              </div>
+
+              <div class="field" id="keyRow">
+                <label class="field-label" for="apiKey">API key</label>
+                <div class="input-with-action">
+                  <input id="apiKey" type="password" autocomplete="off" spellcheck="false" aria-describedby="keyWarning keyHint" />
+                  <button id="toggleApiKeyBtn" class="input-action" type="button" aria-label="Show API key">Show</button>
+                </div>
+                <p class="field-hint field-hint--warning" id="keyWarning" hidden></p>
+                <p class="field-hint" id="keyHint"></p>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="model">Model</label>
+                <div class="input-row">
+                  <div class="combobox">
+                    <input id="model" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="modelOptions" spellcheck="false" autocomplete="off" aria-describedby="modelHint" />
+                    <button id="modelToggle" class="combobox-toggle" type="button" tabindex="-1" aria-label="Show models" hidden>
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6" /></svg>
+                    </button>
+                    <ul id="modelOptions" class="combobox-list" role="listbox" aria-label="Models" hidden></ul>
+                  </div>
+                  <button id="loadModelsBtn" class="button button--secondary" type="button">Load models</button>
+                </div>
+                <p class="field-hint" id="modelHint"></p>
+              </div>
+
+              <div class="row">
+                <div class="row-text">
+                  <p class="row-title">Test connection</p>
+                  <p class="row-desc">Sends one small request with the settings above.</p>
+                </div>
+                <button id="testBtn" class="button button--secondary" type="button">Test connection</button>
+              </div>
+            </div>
+
+            <h2 class="group-title">Cache</h2>
+            <div class="group">
+              <div class="row">
+                <div class="row-text">
+                  <label class="row-title" for="maxCacheEntries">Cache size</label>
+                  <p class="row-desc">How many AI answers to remember. A remembered link costs no request.</p>
+                </div>
+                <input id="maxCacheEntries" class="input-number" type="number" min="50" max="5000" step="50" inputmode="numeric" />
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <p class="row-title">Clear cache</p>
+                  <p class="row-desc">Open tabs will be classified again.</p>
+                </div>
+                <button id="clearCacheBtn" class="button button--secondary" type="button">Clear cache</button>
+              </div>
+            </div>
+          </fieldset>
+
+          <footer class="savebar">
+            <div class="status" id="status" role="status" aria-live="polite"></div>
+            <button id="saveBtn" class="button button--primary" type="button">Save AI settings</button>
+          </footer>
+        </section>
+      </main>
+    </div>
 
     <script type="module" src="options.js"></script>
   </body>
