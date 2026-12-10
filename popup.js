@@ -6,5 +6,5 @@ document.getElementById("openOptionsBtn").addEventListener("click", () => {
 });
 
 initQuickPanel().catch((err) => {
-  console.error("AutoGroup: failed to load popup", err);
+  console.error("Tabsift: failed to load popup", err);
 });

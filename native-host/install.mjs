@@ -4,14 +4,14 @@
 //
 //   node native-host/install.mjs <extension-id>
 //
-// AutoGroup settings show the exact command with your extension ID filled in.
+// Tabsift settings show the exact command with your extension ID filled in.
 // Run it again if you move this folder or install a CLI later.
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const HOST_NAME = "com.autogroup.cli_bridge"; // keep in sync with NATIVE_HOST_NAME in shared.js
+const HOST_NAME = "com.tabsift.cli_bridge"; // keep in sync with NATIVE_HOST_NAME in shared.js
 
 const BROWSER_PROFILE_DIRS = {
   darwin: [
@@ -35,11 +35,11 @@ if (!BROWSER_PROFILE_DIRS) {
   fail(`This installer supports macOS and Linux, not ${platform()}.`);
 }
 if (!/^[a-p]{32}$/.test(extensionId)) {
-  fail("Usage: node native-host/install.mjs <extension-id>\nCopy the command from AutoGroup settings, which fills in the ID.");
+  fail("Usage: node native-host/install.mjs <extension-id>\nCopy the command from Tabsift settings, which fills in the ID.");
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-const launcher = join(here, "autogroup-host");
+const launcher = join(here, "tabsift-host");
 const quote = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 // Browsers start native hosts with a bare PATH, so pin this node binary and
@@ -59,7 +59,7 @@ chmodSync(launcher, 0o755);
 const manifest = JSON.stringify(
   {
     name: HOST_NAME,
-    description: "AutoGroup Tabs bridge to Claude Code and Codex",
+    description: "Tabsift bridge to Claude Code and Codex",
     path: launcher,
     type: "stdio",
     allowed_origins: [`chrome-extension://${extensionId}/`]
@@ -85,11 +85,11 @@ if (registered.length === 0) {
 const onPath = (name) =>
   (process.env.PATH || "").split(delimiter).some((d) => d && existsSync(join(d, name)));
 
-console.log("Registered the AutoGroup helper for:");
+console.log("Registered the Tabsift helper for:");
 registered.forEach((dir) => console.log(`  ${dir}`));
 console.log(`\nClaude Code: ${onPath("claude") ? "found" : "not found (install it and sign in, then rerun)"}`);
 console.log(`Codex:       ${onPath("codex") ? "found" : "not found (install it and sign in, then rerun)"}`);
-console.log("\nBack in AutoGroup settings, click Check again.");
+console.log("\nBack in Tabsift settings, click Check again.");
 
 function fail(message) {
   console.error(message);

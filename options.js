@@ -81,7 +81,7 @@ let draft = normalizeAISettings({});
 let loadedModels = [];
 
 init().catch((err) => {
-  console.error("AutoGroup: failed to load settings", err);
+  console.error("Tabsift: failed to load settings", err);
   setStatus(`Could not load settings: ${err?.message || String(err)}`, "error");
 });
 
@@ -180,7 +180,7 @@ function renderProviderFields() {
   ui.apiBaseUrl.value = entry.apiBaseUrl;
   ui.apiKey.value = entry.apiKey;
   ui.apiKey.placeholder = copy.keyPlaceholder || "";
-  ui.keyHint.replaceChildren(...keyHintNodes(definition.label, copy.keyUrl));
+  ui.keyHint.replaceChildren(...keyHintNodes(copy.keyUrl));
   ui.model.value = entry.model;
   ui.model.placeholder = definition.defaultModel || copy.modelPlaceholder || "";
   ui.modelHint.textContent = copy.modelHint;
@@ -194,7 +194,7 @@ function renderProviderFields() {
   }
 }
 
-function keyHintNodes(label, url) {
+function keyHintNodes(url) {
   if (!url) {
     return ["Stored only in this browser."];
   }
@@ -203,7 +203,7 @@ function keyHintNodes(label, url) {
   link.target = "_blank";
   link.rel = "noreferrer";
   link.textContent = new URL(url).host + new URL(url).pathname;
-  return [`Get a ${label} key at `, link, ". Stored only in this browser."];
+  return ["Get a key at ", link, ". Stored only in this browser."];
 }
 
 function readFieldsIntoDraft() {

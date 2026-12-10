@@ -94,7 +94,7 @@ export const AI_PROVIDERS = {
   custom: { label: "Custom", kind: "api", baseUrl: "", defaultModel: "" }
 };
 
-export const NATIVE_HOST_NAME = "com.autogroup.cli_bridge";
+export const NATIVE_HOST_NAME = "com.tabsift.cli_bridge";
 
 // The old default; it has been retired on OpenRouter, so stored copies of it
 // fall back to the current default instead of failing with a 404.
@@ -335,7 +335,7 @@ export function callNativeHost(message, timeoutMs = CLI_TIMEOUT_MS) {
 
 function describeHostError(message = "") {
   if (/not found/i.test(message)) {
-    return "The local helper isn't installed. Run the setup command in AutoGroup settings.";
+    return "The local helper isn't installed. Run the setup command in Tabsift settings.";
   }
   if (/forbidden/i.test(message)) {
     return "The local helper was installed for a different extension ID. Run the setup command again.";

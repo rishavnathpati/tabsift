@@ -1,4 +1,4 @@
-// Native messaging host for AutoGroup Tabs. Lets the extension ask a CLI you
+// Native messaging host for Tabsift. Lets the extension ask a CLI you
 // are already signed in to (Claude Code or Codex) to classify tabs, so the
 // classification runs on that subscription instead of an API key.
 //

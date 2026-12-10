@@ -206,7 +206,7 @@ chrome.omnibox.onInputEntered.addListener((text) => {
 });
 
 chrome.omnibox.setDefaultSuggestion({
-  description: "AutoGroup: search tabs by title, host, or URL"
+  description: "Tabsift: search tabs by title, host, or URL"
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -801,7 +801,7 @@ function refreshBadge() {
   try {
     chrome.action.setBadgeText({ text: paused ? "off" : RUNTIME_STATE.lastAIError ? "!" : "" });
     chrome.action.setBadgeBackgroundColor({ color: paused ? "#5f6673" : "#b42318" });
-    chrome.action.setTitle({ title: paused ? "AutoGroup Tabs (paused)" : "AutoGroup Tabs" });
+    chrome.action.setTitle({ title: paused ? "Tabsift (paused)" : "Tabsift" });
   } catch {
     // action API unavailable in this context; ignore.
   }
