@@ -56,7 +56,7 @@ AI sorting is off until you turn it on. Rules always run first, so the AI sees o
 | Gemini | An API key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey). |
 | Custom | Any OpenAI-compatible endpoint: its base URL, an API key, and a model ID. |
 
-For API providers, **Load models** lists the provider's models (only the free ones, for OpenRouter), and **Test connection** sends one small request before you save.
+For API providers, **Load models** lists the provider's models (only the free ones, for OpenRouter), and **Test connection** sends one small request. Changes save on their own.
 
 **What leaves your browser:** the site, path, and title of tabs that no rule matches. Tabsift never sends page content, query strings, or the part of a URL after `#`. It stores API keys in the browser's extension storage and sends them only to the provider you chose.
 

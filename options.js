@@ -66,7 +66,6 @@ const ui = {
   maxCacheEntries: document.getElementById("maxCacheEntries"),
   testBtn: document.getElementById("testBtn"),
   clearCacheBtn: document.getElementById("clearCacheBtn"),
-  saveBtn: document.getElementById("saveBtn"),
   status: document.getElementById("status"),
   rulesList: document.getElementById("rulesList"),
   addRuleBtn: document.getElementById("addRuleBtn"),
@@ -77,6 +76,7 @@ const ui = {
 
 // AI settings being edited, with a key/model per provider. Saved as a whole.
 let draft = normalizeAISettings({});
+let savedSettingsJson = "";
 // Model IDs from the last "Load models" for the current provider.
 let loadedModels = [];
 
@@ -104,31 +104,43 @@ async function init() {
   ui.installCommand.textContent = `node native-host/install.mjs ${chrome.runtime.id}`;
   renderProviderFields();
   updateAIEnabledUI();
+  savedSettingsJson = JSON.stringify(draft);
   renderRules(normalizeGroupingRules(stored[STORAGE_KEYS.groupingRules]));
   setRulesDirty(false);
-  setAISettingsDirty(false);
 
+  // AI settings save as soon as a choice is made; text fields save when
+  // they lose focus, so a half-typed key never reaches the background.
   ui.enabled.addEventListener("change", () => {
     updateAIEnabledUI();
-    markAISettingsDirty();
+    saveSettings();
   });
   ui.providerPicker.addEventListener("change", (event) => {
     draft.provider = event.target.value;
     renderProviderFields();
+    saveSettings();
   });
   ui.aiFields.addEventListener("input", (event) => {
     if (event.target.name !== "provider") {
       readFieldsIntoDraft();
       updateKeyWarning();
     }
-    markAISettingsDirty();
+  });
+  ui.aiFields.addEventListener("change", (event) => {
+    if (event.target.name !== "provider") {
+      saveSettings();
+    }
+  });
+  window.addEventListener("pagehide", saveSettings);
+  window.addEventListener("beforeunload", (event) => {
+    if (!ui.saveRulesBtn.disabled) {
+      event.preventDefault();
+    }
   });
   ui.toggleApiKeyBtn.addEventListener("click", toggleApiKeyVisibility);
   ui.loadModelsBtn.addEventListener("click", loadModels);
   initModelPicker();
   ui.copyCommandBtn.addEventListener("click", copyInstallCommand);
   ui.recheckHelperBtn.addEventListener("click", checkHelper);
-  ui.saveBtn.addEventListener("click", saveSettings);
   ui.testBtn.addEventListener("click", testConnection);
   ui.clearCacheBtn.addEventListener("click", clearCache);
   ui.rulesList.addEventListener("input", markRulesDirty);
@@ -404,6 +416,7 @@ function chooseModel(id) {
   ui.model.value = id;
   closeModelList();
   ui.model.dispatchEvent(new Event("input", { bubbles: true }));
+  ui.model.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function onModelKeydown(event) {
@@ -459,9 +472,8 @@ async function testConnection() {
 
     const content = result.content.trim();
     const model = provider.model || "its default model";
-    const unsaved = ui.saveBtn.disabled ? "" : " Save to start sorting with these settings.";
     if (/\bpong\b/i.test(content)) {
-      setStatus(`Connected. ${provider.label} answered with ${model}.${unsaved}`);
+      setStatus(`Connected. ${provider.label} answered with ${model}.`);
     } else if (content) {
       setStatus(`Connected, but the reply was unexpected: ${content.slice(0, 100)}${content.length > 100 ? "…" : ""}`, "error");
     } else {
@@ -477,19 +489,21 @@ async function saveSettings() {
   draft.enabled = ui.enabled.checked;
   draft.maxCacheEntries = Number(ui.maxCacheEntries.value);
   const settings = normalizeAISettings(draft);
+  const json = JSON.stringify(settings);
+  // Every save makes the background re-sort all windows, so skip no-ops.
+  if (json === savedSettingsJson) {
+    return;
+  }
+  savedSettingsJson = json;
 
-  ui.saveBtn.disabled = true;
-  setStatus("Saving AI settings…", "pending");
   try {
     await chrome.storage.local.set({ [STORAGE_KEYS.aiSettings]: settings });
-    draft = settings;
     ui.maxCacheEntries.value = String(settings.maxCacheEntries);
-    setAISettingsDirty(false);
     const problem = settings.enabled ? providerProblem(activeProvider(settings)) : "";
-    setStatus(problem ? `Saved, but AI sorting can't run yet. ${problem}` : "AI settings saved.", problem ? "error" : "");
+    setStatus(problem ? `Saved, but AI sorting can't run yet. ${problem}` : "Saved.", problem ? "error" : "");
   } catch (err) {
+    savedSettingsJson = "";
     setStatus(`Could not save: ${err?.message || String(err)}`, "error");
-    ui.saveBtn.disabled = false;
   }
 }
 
@@ -751,15 +765,6 @@ function markRulesDirty() {
 
 function setRulesDirty(dirty) {
   ui.saveRulesBtn.disabled = !dirty;
-}
-
-function markAISettingsDirty() {
-  setAISettingsDirty(true);
-  setStatus("Unsaved AI changes.", "pending");
-}
-
-function setAISettingsDirty(dirty) {
-  ui.saveBtn.disabled = !dirty;
 }
 
 function setRulesStatus(message, kind = "") {
